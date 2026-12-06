@@ -32,6 +32,15 @@ operator, after the server's host key was confirmed. No playbook reaches that
 server, since it is not in the inventory, and it is trust material. Append,
 never rewrite, and nothing else on that server. D57 records it.
 
+The link probe of the cluster wizard changes the state of a machine's ports
+through no upstream role, and it is bounded the same way. It is a generated
+play behind a confirmation naming the machines and the ports. It brings up the
+listed ports that are down, with no master and no address, sends three ICMPv6
+echoes on each of those and on no other, and brings them back down in an
+`always` block. No file is written on the machine and no other property of a
+link changes. Do not grow it into configuring a port: that is
+`network_systemdnetworkd` reading the inventory. D83 records it.
+
 If you find yourself writing `/etc/corosync/corosync.conf`, calling
 `corosync-keygen`, running `cephadm`, or restarting a host service from Python,
 stop. The answer is a variable in the inventory and a playbook. That is not a
@@ -95,8 +104,13 @@ Host access is confined to two adapters, both under `app/hosts/`: an SSH and
 adapter describing what the machine **is**, which is what the seed inventory is
 written from and what the node view reports. `app/hosts/remote.py` is the
 second one reaching a machine that is not this one: one `ssh`, one command, its
-output, for the single reading no exporter can answer, which is what a backup
-server holds. It connects as a run connects and reads only. See D54.
+output, for the readings no exporter can answer, which are what a backup
+server holds and what a machine is before it joins a cluster. It connects as a
+run connects and reads only. See D54 and D82. `app/hosts/survey.py` is that
+second reading: its output is written back into a tree and read by the same
+reader, so another machine is parsed by the code that parses this one.
+`app/hosts/neighbours.py` finds those machines by the port this service
+answers on, and never by SSH.
 
 What a machine is *doing* is not read here at all: every node runs
 `prometheus-node-exporter`, and D13 in [decisions.md](docs/decisions.md)

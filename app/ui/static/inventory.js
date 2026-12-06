@@ -445,6 +445,7 @@
     element("discard").hidden = !buffer.editable || buffer.isNew;
     element("check").hidden = buffer.store !== "inventory";
     element("propose").hidden = buffer.store !== "inventory";
+    element("propose-cluster").hidden = buffer.store !== "inventory";
     element("delete").hidden = buffer.store === "inventory";
     element("delete").textContent = buffer.isNew ? "Close it" : "Delete";
 
@@ -867,18 +868,26 @@
         }
         return response.text();
       });
-      buffer.text = document;
-      element("editor").value = document;
-      renderEditor();
-      render();
-      showBanner([
+      offer(
+        buffer,
+        document,
         "This is the standalone inventory this machine describes for itself, " +
           "from what it can observe. Read it, change what it could not know, " +
-          "and save it: nothing is committed until you do.",
-      ]);
+          "and save it: nothing is committed until you do."
+      );
     } catch (failure) {
       showError("editor-error", failure.message);
     }
+  }
+
+  // A proposed file put in the editor, where it is an unsaved change like any
+  // other: Save commits it, Discard my changes brings back what was there.
+  function offer(buffer, document, message) {
+    buffer.text = document;
+    element("editor").value = document;
+    renderEditor();
+    render();
+    showBanner([message]);
   }
 
   element("propose").addEventListener("click", () => {
@@ -897,6 +906,51 @@
       "Replace it",
       propose
     );
+  });
+
+  // The cluster wizard ends on a file, and the file lands here. It is asked
+  // about only when the editor holds changes of its own, which it would
+  // replace: the wizard itself was the question otherwise.
+  element("propose-cluster").addEventListener("click", () => {
+    ClusterWizard.open();
+  });
+
+  ClusterWizard.attach({
+    admin,
+    load: (document, members) => {
+      const land = async () => {
+        if (state.current !== keyOf("inventory", INVENTORY)) {
+          const entry = state.entries.find((item) => item.store === "inventory");
+          if (entry) {
+            await open(entry);
+          }
+        }
+        const buffer = inventoryBuffer();
+        if (!buffer) {
+          return;
+        }
+        offer(
+          buffer,
+          document,
+          "This is the cluster inventory of " +
+            members.join(", ") +
+            ", proposed from what they reported and from your answers. Save " +
+            "it, replicate it from The other machines (with Force the first " +
+            "time), then run seapath_setup_main from the Deployment page."
+        );
+      };
+      const buffer = inventoryBuffer();
+      if (buffer && buffer.text !== buffer.saved) {
+        ask(
+          "Replace the unsaved changes in the editor with the proposed cluster " +
+            "inventory? What is committed stays committed.",
+          "Replace them",
+          land
+        );
+        return;
+      }
+      land();
+    },
   });
 
   // Deleting, which is a commit too, and revertible from the history

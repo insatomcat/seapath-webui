@@ -117,6 +117,9 @@ SPDX-License-Identifier: Apache-2.0
       <button type="button" id="propose" class="secondary" hidden>
         Propose a standalone inventory
       </button>
+      <button type="button" id="propose-cluster" class="secondary" hidden>
+        Propose a cluster inventory
+      </button>
       <button type="button" id="discard" class="secondary">Discard my changes</button>
       <button type="button" id="delete" class="secondary">Delete</button>
       <span class="editor-meta" id="editor-meta"></span>
@@ -324,9 +327,195 @@ SPDX-License-Identifier: Apache-2.0
     </div>
   </div>
 </div>
+{# The cluster wizard. It finds the other machines by the port this service
+   answers on, reads them over the connection a run makes, probes their links
+   when reading them was not enough, and asks what it could not settle. The
+   file it ends on goes to the editor: nothing is committed here. See D82 and,
+   for the probe, D83. #}
+<div class="modal" id="cluster-modal" data-dismiss="cluster-cancel" hidden>
+  <div class="modal-body wide">
+    <div class="modal-head">
+      <h2>Propose a cluster inventory</h2>
+      <button type="button" class="secondary" id="cluster-cancel">Close</button>
+    </div>
+
+    <ol class="wizard-steps" id="cluster-steps">
+      <li data-step="0">Machines</li>
+      <li data-step="1">Access</li>
+      <li data-step="2">Links</li>
+      <li data-step="3">Questions</li>
+      <li data-step="4">Inventory</li>
+    </ol>
+
+    <section class="wizard-page" data-page="0">
+      <p class="lead">
+        The three machines of the cluster, this one among them. They are looked
+        for on <span id="cluster-network">the administration network</span> by
+        the port this service answers on: a TLS connection to 8006 and its
+        health check. No SSH connection is made to an address found here.
+      </p>
+      <p class="loading" id="cluster-scan-loading" hidden>Looking</p>
+      <div class="table-scroll">
+        <table id="cluster-found">
+          <thead>
+            <tr><th></th><th>Machine</th><th>Address</th><th>Version</th><th>Host key</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="help" id="cluster-scan-note"></p>
+      <label for="cluster-extra">A machine numbered outside this network</label>
+      <div class="with-button">
+        <input type="text" id="cluster-extra" autocomplete="off" spellcheck="false"
+               placeholder="10.0.0.12">
+        <button type="button" class="secondary" id="cluster-scan">Look again</button>
+      </div>
+    </section>
+
+    <section class="wizard-page" data-page="1" hidden>
+      <p class="lead">
+        The machines are read over the connection a run makes, so what reads
+        them is what will converge them: the site key, and the host keys an
+        operator compared.
+      </p>
+      <p class="loading" id="cluster-access-loading" hidden>Reading</p>
+      <h3>The site key</h3>
+      {# The same act as on the Deployment page, said the same way: what is
+         handed over is root on every machine, and the page shows what it holds
+         by its fingerprint and lets it go in one click. #}
+      <p class="help">
+        The private half of the key the ISO already installed in the
+        <code>ansible</code> account of every machine, the one a conventional
+        control machine holds. <strong>This key is root on every machine that
+        trusts it.</strong> Uploading it here makes this node as capable as
+        that control machine. It is stored <code>0600</code> on this node,
+        never sent back out and never logged, and only its fingerprint is
+        displayed. A key protected by a passphrase is refused, because nothing
+        here can type one during a run.
+      </p>
+      <dl id="cluster-site-key-summary"></dl>
+      <p class="help" id="cluster-site-key-compare" hidden>
+        Compare the fingerprint with what <code>ssh-keygen -lf</code> prints
+        for the key where it came from. Removing it stops this node from
+        reaching the others at once.
+      </p>
+      <div class="with-button" id="cluster-site-key-upload" hidden>
+        <input type="file" id="cluster-site-key-file" aria-label="Private key file">
+        <button type="button" class="secondary" id="cluster-site-key-go" disabled>
+          Upload it
+        </button>
+      </div>
+      <button type="button" class="secondary" id="cluster-site-key-remove" hidden>
+        Remove the key
+      </button>
+      <h3>Host keys</h3>
+      <p id="cluster-host-keys-state"></p>
+      <p class="loading" id="cluster-host-keys-loading" hidden>Reading the host keys</p>
+      <div class="table-scroll">
+        <table id="cluster-host-keys" hidden>
+          <thead>
+            <tr><th>Machine</th><th>Address</th><th>Type</th><th>Fingerprint</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="help">
+        Compare each fingerprint with what
+        <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> prints on
+        the machine's console before accepting it.
+      </p>
+      <button type="button" id="cluster-host-keys-accept" hidden>Accept these keys</button>
+    </section>
+
+    <section class="wizard-page" data-page="2" hidden>
+      <p class="lead">
+        What each machine is: its CPUs, the ports that could carry the cluster
+        ring, and the disks nothing uses, which are the ones Ceph can be given.
+        Read with one fixed command per machine, writing nothing.
+      </p>
+      <p class="loading" id="cluster-survey-loading" hidden>Reading the machines</p>
+      <div class="table-scroll">
+        <table id="cluster-read" hidden>
+          <thead>
+            <tr><th>Machine</th><th>Address</th><th>CPUs</th><th>Free ports</th><th>Free disks</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <ul class="findings" id="cluster-refused" hidden></ul>
+
+      <div id="cluster-probe" hidden>
+        <h3>Which port is cabled to which machine</h3>
+        <p class="help">
+          On a machine fresh from the ISO the ring ports are down, so nothing
+          says where each cable goes. The probe is a run that brings up the
+          listed ports that are down, with no address and no bridge, sends one
+          IPv6 echo on each to see which machine answers, and brings them down
+          again, whatever happens in between. A port in use is left alone,
+          nothing is written on the machines, and the guests are untouched.
+          Skipping it is fine: the questions then ask which port is which.
+        </p>
+        <div class="actions">
+          <button type="button" class="secondary" id="cluster-probe-go">Probe the links</button>
+          <button type="button" class="secondary" id="cluster-probe-watch" hidden>Watch the run</button>
+        </div>
+        <div class="confirm-line" id="cluster-probe-confirm" hidden>
+          <span id="cluster-probe-question"></span>
+          <button type="button" id="cluster-probe-yes">Probe</button>
+          <button type="button" id="cluster-probe-no" class="secondary">Cancel</button>
+        </div>
+        <p class="help" id="cluster-probe-state"></p>
+        <ul class="cluster-seen" id="cluster-probe-seen"></ul>
+      </div>
+    </section>
+
+    <section class="wizard-page" data-page="3" hidden>
+      <p class="lead">
+        What could not be settled from the machines comes first. Everything
+        else has a value already, most of them the roles' own defaults: a
+        person in a hurry can leave them as they are.
+      </p>
+      <p class="loading" id="cluster-propose-loading" hidden>Proposing</p>
+      <p id="cluster-ready"></p>
+      <ul class="findings" id="cluster-notes" hidden></ul>
+      <div id="cluster-asked"></div>
+      <p class="help" id="cluster-asked-none" hidden>Nothing needs an answer.</p>
+      <details class="sub-panel" id="cluster-defaults">
+        <summary>Everything else, with the value proposed</summary>
+        <div id="cluster-defaults-list"></div>
+      </details>
+    </section>
+
+    <section class="wizard-page" data-page="4" hidden>
+      <p class="lead">
+        The inventory of <span id="cluster-members"></span>, in the layout of
+        the reference cluster inventory. Opening it in the editor commits
+        nothing. Then:
+      </p>
+      <ol class="cluster-next-steps">
+        <li>Save it on this node.</li>
+        <li>
+          Replicate it from <em>The other machines</em>, with Force the first
+          time: each machine still holds the inventory of its own first boot.
+        </li>
+        <li>Run <code>seapath_setup_main</code> from the Deployment page.</li>
+      </ol>
+      <pre class="diff" id="cluster-document"></pre>
+    </section>
+
+    <p class="error" id="cluster-error" hidden></p>
+
+    <div class="card-actions">
+      <button type="button" class="secondary" id="cluster-back">Back</button>
+      <button type="button" id="cluster-next">Next</button>
+      <button type="button" id="cluster-open" hidden>Open in the editor</button>
+    </div>
+  </div>
+</div>
 {% endblock %}
 
 {% block scripts %}{{ script("yamledit.js") }}
 {{ script("complete.js") }}
 {{ script("ptp.js") }}
+{{ script("clusterwizard.js") }}
 {{ script("inventory.js") }}{% endblock %}

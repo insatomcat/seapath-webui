@@ -131,7 +131,7 @@ def discover(reader: HostReader) -> Discovery:
             # machine because `configure_seapath_distro` deletes the account
             # holding UID 1000 when `admin_user` names another one.
             admin_user=identity.admin_account or _DEFAULT_ADMIN_USER,
-            isolcpus=_propose_isolation(cpu.isolated, cpu.online),
+            isolcpus=propose_isolation(cpu.isolated, cpu.online),
         )
         if not identity.admin_account:
             warnings.append(
@@ -178,13 +178,13 @@ def seed_inventory(discovery: Discovery) -> Inventory | None:
     if discovery.proposed is None:
         return None
     node = discovery.proposed.model_copy(deep=True)
-    image = _pinned_image(discovery.service_image)
+    image = pinned_image(discovery.service_image)
     if image:
         node.extra[WEBUI_IMAGE_VARIABLE] = image
     return Inventory(mode=Mode.STANDALONE, hosts={discovery.hostname: node})
 
 
-def _pinned_image(reference: str | None) -> str | None:
+def pinned_image(reference: str | None, version: str = __version__) -> str | None:
     """The image reference to seed, from the one the machine boots on.
 
     The repository comes from the machine, because a site builds and hosts its
@@ -197,6 +197,9 @@ def _pinned_image(reference: str | None) -> str | None:
 
     A reference already naming an exact tag or a digest is a decision somebody
     made, and it is seeded as it stands.
+
+    `version` is the version answering on the machine the reference was read
+    from, which is this one unless the cluster proposal read another machine.
     """
     if reference is None:
         return None
@@ -207,13 +210,13 @@ def _pinned_image(reference: str | None) -> str | None:
     # A colon that comes before the last slash is a registry port, so what it
     # separates is not a tag and the reference carries none.
     if not separator or "/" in tag:
-        return f"{reference}:{__version__}"
+        return f"{reference}:{version}"
     if tag == _MOVING_TAG:
-        return f"{repository}:{__version__}"
+        return f"{repository}:{version}"
     return reference
 
 
-def _propose_isolation(isolated_now: list[int], online: int | None) -> str | None:
+def propose_isolation(isolated_now: list[int], online: int | None) -> str | None:
     """The isolated set, observed if the machine already has one, else proposed.
 
     A machine installed from the ISO has not had any isolation applied, so the

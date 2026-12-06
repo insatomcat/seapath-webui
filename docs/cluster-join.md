@@ -105,8 +105,10 @@ it is the one the site already uses.
 Every machine installed from the SEAPATH ISO carries a site public key in the
 `ansible` account, and a conventional control machine holds the private half.
 An operator uploads that private half to one node, and that node reaches every
-machine in the inventory exactly as the fourth machine does. Two acts, both in
-the configuration page, both undone in one click:
+machine in the inventory exactly as the fourth machine does. Two acts, offered
+on the Deployment page and again in the Access step of the cluster wizard
+([D82](decisions.md#d82)), said the same way in both, and both undone in one
+click:
 
 - **the site key.** Stored `0600` in `/etc/seapath/webui/ssh/id_site`, never
   returned by the API, never logged, reported only as a fingerprint to compare
@@ -239,6 +241,13 @@ Once the mesh exists, there is nothing left to invent:
 6. The other cluster playbooks follow the same pattern:
    `cluster_setup_libvirt.yaml`, `cluster_setup_users.yaml`, and
    `cluster_setup_cephadm.yaml` when Ceph is wanted.
+
+Three machines fresh from the ISO need no merge: the cluster wizard of the
+Inventory page writes the file of step 1 for all three at once, from what each
+of them reports, ring fields and Ceph disks included, and asks the operator
+what it could not settle. Steps 2 to 6 are then the same. See
+[inventory.md](inventory.md#proposing-a-cluster-inventory) and
+[D82](decisions.md#d82).
 
 The corosync authkey is generated and distributed by the role, over the SSH
 mesh, through the machine running the playbook. The service never handles it,

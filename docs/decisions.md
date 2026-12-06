@@ -6154,3 +6154,129 @@ the one reading the page already makes, and it is the condition under which
 the page has nothing to show. A commissioning that succeeded while nothing
 answers is said as such, so the panel then points at the exporters rather
 than at a step already done.
+
+## D82 - Settled: a cluster inventory is proposed from the three machines, read over the connection a run makes
+
+A standalone machine has had its inventory proposed since first boot (section
+3 of [inventory.md](inventory.md#3-seeding-by-discovery)). A cluster had the
+reference example and a text editor. The variables that example leaves to the
+reader are the ones a person gets wrong: which port of each machine is cabled
+to which neighbour, which disks Ceph may wipe, which NIC receives PTP, and a
+cluster network that collides with nothing already there.
+
+**Four steps, each one asked for.** The wizard on the Inventory page finds the
+machines, reads them, probes their links when reading them was not enough
+([D83](#d83)), and proposes the file. The proposal opens in the editor as an
+unsaved change, and saving it is the commit, through the endpoint every save
+goes through. The server keeps nothing between two steps: the page sends back
+what the previous step answered, so the proposal is computed again after every
+answer.
+
+**Finding asks the port this service answers on.** One TLS connection to 8006
+per address of the administration network, the whole network when it is a /24
+or smaller and the 254 addresses nearest this node otherwise, and a `GET
+/healthz` where one answers. The certificate's common name gives the hostname
+and `/healthz` the version. No SSH connection is made to an address found
+this way: offering the site key to whatever answers on port 22 of a network
+would hand an authentication attempt to any machine there, and a machine
+running this service is the machine the wizard is looking for anyway. An
+address outside the network can be typed and is asked the same way.
+
+**Reading goes over the connection a run makes.** A machine other than this
+one is read once an operator has accepted its host key and the site key is
+installed, which is exactly what a run of `seapath_setup_main` needs, so a
+wizard that reads all three ends on an inventory that can be applied. The
+reading is one fixed command per machine: a POSIX script that prints
+`/etc/hostname`, `/etc/os-release`, the UID 1000 line of `/etc/passwd`, the
+quadlet of this service, `/proc` and `/sys` entries for CPUs, NICs and block
+devices, udev's signature fields, the `by-path` links, and `ip -j addr`. The
+corosync authkey is tested for existence and never read. The output is
+written back into a tree under a temporary directory, path by path against a
+fixed pattern, and that tree is read by `LocalHostReader`, the reader this
+node uses on itself, so a remote machine and this one are parsed by the same
+code and the same tests. A record whose path falls outside what the script
+asks for is dropped and counted.
+
+**The proposal is a pure function, held against the reference.** From the
+three readings, the probe and the answers, `clusterproposal.propose` writes
+the file in the layout of `inventories/examples/seapath-cluster.yaml`, every
+value with a comment saying where it came from. Given the three machines the
+example describes, the result resolves to the example's variables host for
+host (`tests/golden/cluster-reference.yaml`), which is the claim D1 makes for
+every file this service writes. Where a value could not be settled the
+proposal still proposes one and marks the question: the page shows those
+first, and the rest under a fold, with the roles' defaults, so a person in a
+hurry answers three questions and goes on.
+
+- **Cluster links.** A `team0` bridge already holding two ports is read as it
+  is. Two links seen by the probe towards the two other machines are the
+  answer, `team0_0` towards the next machine of the ring. Two links with a
+  carrier and nothing more are proposed with their order unconfirmed.
+  Otherwise the pair another machine uses is borrowed when the names exist,
+  or the first two free NICs are taken, those without a PTP clock first, and
+  the question is required.
+- **Disks.** Only a disk with a `by-path` name, not removable, not read-only,
+  carrying no partition and held by nothing, with no filesystem or partition
+  table signature, and of 5 GiB or more is proposed. A disk with a
+  signature is offered with a warning and never ticked: the cephadm role zaps
+  the disks it is given.
+- **Roles.** Three hypervisors, unless exactly one machine has no disk to
+  give, which is proposed as the observer.
+- **Cluster network.** `192.168.55.0/24`, the example's, unless an address of
+  one of the machines falls in it, in which case the next free /24 above it.
+- **Choices with a role default.** DNS, NTP, the PTP domain, CephFS,
+  conntrackd, an iptables rules file and the GRUB password are asked with the
+  value the reference or the role uses. A GRUB password typed in clear is
+  hashed by the server, and the page keeps the hash as the answer from then
+  on.
+
+**After saving.** Each machine holds the inventory of its own first boot, so
+the first replication to the two others is refused as diverged and needs
+Force. Then `seapath_setup_main` converges the three from this inventory, as
+it would from any control machine. The page says both.
+
+## D83 - Settled: the link probe, the one generated play that changes a link's state in order to read it
+
+On a machine fresh from the ISO the ring ports are administratively down.
+Down, a port reports no carrier and no neighbour, so nothing read on the
+machine says which port is cabled to which other machine, and the wizard of
+[D82](#d82) can only guess or ask. Asking is what an operator would answer
+by bringing the port up at a console and looking at what answers.
+
+**The probe does that, as a run.** It is a generated play, launched like any
+other run: queued behind a run that is going, recorded with the operator who
+launched it, its events streamed, its trace in the Runs page. It is opt-in,
+behind a confirmation naming each machine and each port. On each machine, as
+root, for the ports the page listed and no other:
+
+1. bring up a port that is down, has no `master` and carries no address, and
+   remember it;
+2. wait eight seconds for the links to negotiate;
+3. on each port the run brought up, send three ICMPv6 echoes to `ff02::1`,
+   the all-nodes address of that link, from its link-local address;
+4. print, per listed port, its carrier, its speed and the link-layer
+   addresses in its neighbour table;
+5. bring down, in an `always` block, every port step 1 brought up.
+
+A port that was up already is read in step 4 and nothing is sent on it: it
+belongs to something, a PTP port or a guest's. The ports listed are those
+`candidates` offers, which leaves out the administration interface, its
+lower device and its bond or bridge ports, every virtual function, and every
+NIC carrying an IPv4 address. The answer comes back into the run's own
+directory through `copy` delegated to this node. Nothing is written on the
+machines, no file and no configuration, and no address is assigned beyond the
+link-local one the kernel gives a port that comes up.
+
+**Why this is allowed, and where it stops.** [AGENTS.md](../AGENTS.md) holds
+that this service never configures a machine directly. The probe changes no
+desired state: it leaves every port as it found it, and what it changes for
+eight seconds is the operational state of ports that carry nothing yet. It
+goes through the run adapter, as everything that reaches a machine does. The
+exception is bounded to this: down, unconfigured, listed ports, brought up and
+back down within one run, and three echoes on each. A run cut between steps 1
+and 5 leaves a port up with no address and nothing attached, carrying no
+traffic of a guest, until a convergence configures it or the machine
+reboots. Reading
+the cabling some other way was weighed: LLDP needs the links up as well and a
+daemon on every machine, and asking the operator is what the wizard does when
+the probe is skipped.

@@ -4202,6 +4202,51 @@ td.log-line .tag {
   margin-top: 0;
 }
 
+/* The cluster wizard's questions. One the service could not settle carries
+   a bar in the colour of a warning, and one it settled but is unsure of a
+   bar in the accent: both are read before the fold, and the bar says which
+   of the two is waiting for the reader. */
+.cluster-question {
+  margin: 0.9rem 0;
+  padding-left: 0.75rem;
+  border-left: 3px solid transparent;
+}
+
+.cluster-question.required {
+  border-left-color: var(--warn);
+}
+
+.cluster-question.unsure {
+  border-left-color: var(--accent);
+}
+
+.cluster-question .help {
+  margin: 0.25rem 0 0.4rem;
+}
+
+.cluster-pair {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.35rem 0.75rem;
+  align-items: center;
+}
+
+.cluster-seen {
+  margin: 0.25rem 0 0;
+  padding-left: 1.2rem;
+  font-size: 0.85rem;
+}
+
+.cluster-next-steps {
+  margin: 0 0 1rem;
+  padding-left: 1.4rem;
+}
+
+#cluster-document {
+  max-height: 22rem;
+  overflow: auto;
+}
+
 /* The Bookmarks page */
 
 .bookmark-url {

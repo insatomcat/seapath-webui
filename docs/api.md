@@ -233,6 +233,27 @@ on `master`, and a node running this version moves its own to `main` when it
 starts. `409 no_replicas` where the inventory declares no other machine, and
 `409 nothing_to_replicate` before the first commit exists.
 
+### The cluster wizard
+
+The steps of [D82](decisions.md#d82), each one an administrator's act. None of
+them writes the inventory: the last one answers a document the page opens in
+the editor. The server keeps nothing between two steps, and each request
+carries what the previous answers said.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/inventory/wizard` | This node's administration address and network, whether the site key is installed, and the addresses whose host keys are accepted |
+| POST | `/inventory/wizard/scan` | Look for the machines running this service: one TLS connection to 8006 per address of the administration network, the whole of it up to a /24 and the 254 addresses nearest this node beyond, and `/healthz` where one answers. Body `{"addresses": [...]}` adds addresses outside that network. Answers each machine found with its hostname, the fingerprint of its certificate, its version, and whether its host key is `local`, `accepted` or `unknown`. No SSH connection is made |
+| POST | `/inventory/wizard/survey` | Read the machines named, in ring order, at most three: one `ssh` each, as a run connects, running one fixed command that reads and writes nothing. Answers what each machine is, the NICs that could be cluster ports per address, and in `refused` each address that was not read and why: its host key not accepted, no site key, or what `ssh` said |
+| POST | `/inventory/wizard/probe` | Launch the link probe of [D83](decisions.md#d83) on the ports named per machine, `202` with the run's id. Refused with `409 unreachable` before the machines can be reached as a run reaches them |
+| GET | `/inventory/wizard/probe/{run_id}` | The probe's state, and once it has ended what each port reported: its carrier, its speed, and the link-layer addresses of its neighbours. `404 unknown_probe` for a run of anything else |
+| POST | `/inventory/wizard/proposal` | The cluster inventory the readings, the probe and the answers describe, with the questions it asked, which of them are `required` or `unsure`, its notes, the inventory rules' findings, and `ready` once nothing is left to answer. A GRUB password answered in clear comes back hashed as that question's value |
+
+A choice of machines that cannot be a cluster is refused with `400`:
+`no_machine`, `duplicate`, `too_many` past three, and `invalid_address`.
+`409 no_administration_address` when no interface of this node carries the
+default route.
+
 ## Runs
 
 | Method | Path | Description |

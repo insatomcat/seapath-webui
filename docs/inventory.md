@@ -473,6 +473,45 @@ saves, which is what keeps it a proposal. It is the answer for a machine
 re-cabled since installation, one whose discovery failed then, and one whose
 file was emptied.
 
+### Proposing a cluster inventory
+
+"Propose a cluster inventory" opens a wizard that writes the same kind of
+candidate for three machines, from what each of them reports. It finds them on
+the administration network by the port this service answers on, reads each
+one over the connection a run makes, and, when the operator asks for it,
+probes the ring ports to see which one is cabled to which machine. The
+reasoning is [D82](decisions.md#d82) and, for the probe,
+[D83](decisions.md#d83).
+
+| Read on each machine | Becomes |
+|---|---|
+| everything the standalone seed reads, above | the same variables, per host or once in `all.vars` when the three agree |
+| a `team0` bridge already holding two ports, or what the probe saw at the other end of each port, or two ports with a carrier | `team0_0`, the port towards the next machine of the ring, and `team0_1`, the port towards the previous one |
+| the addresses each machine already has | `cluster_ip_addr`, in `192.168.55.0/24` unless that network is taken, in which case the next free /24 |
+| empty disks with a `by-path` name | `ceph_osd_disks`, all of them by default; a disk carrying a signature is offered, never ticked, with the warning that the role would wipe it |
+| a machine with no disk to give, when exactly one has none | proposed as the observer |
+| a free NIC with a PTP clock and the only carrier among them | `ptp_interface`, to confirm |
+
+The fixed variables of the reference cluster inventory are written as it
+writes them, `br_rstp_priority: 12288` on the third machine included.
+What discovery cannot know is asked, each question with the value proposed,
+and the ones the wizard is unsure of come first: the machine names, the
+roles, the cluster ports when the probe did not settle them, the cluster
+network, the PTP port, the Ceph disks, `isolcpus`, and then the choices the
+roles have a default for, which are DNS and NTP servers, the PTP domain,
+CephFS, conntrackd, an iptables rules file and a GRUB password. A GRUB
+password typed in clear is hashed by the server, and only the hash is kept.
+
+The wizard ends on the file in the editor, as an unsaved change. Saving it is
+a commit like any other, on this node. Each other machine still holds the
+inventory of its own first boot, so the first replication to them needs Force,
+and `seapath_setup_main` then converges the three.
+
+`tests/golden/cluster-reference.yaml` is the reference cluster inventory,
+vendored, and the proposal for the three machines it describes resolves to the
+same variables, host for host. That is the claim of section 1 made for a
+cluster.
+
 ## 4. Form to variable mapping
 
 The reference is `inventories/examples/seapath-cluster.yaml` and

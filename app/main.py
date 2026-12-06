@@ -58,14 +58,26 @@ from app.core.sessions import SessionStore
 from app.core.settings import Settings, get_settings
 from app.core.tls import ensure_session_secret
 from app.hosts.fake import FakeHostReader
+from app.hosts.fakecluster import by_address as fake_cluster
+from app.hosts.fakecluster import machine as fake_cluster_machine
+from app.hosts.fakecluster import neighbours as fake_neighbours
 from app.hosts.local import LocalHostReader, read_hostname
+from app.hosts.neighbours import FakeProber, Prober, TlsProber
 from app.hosts.reader import HostReader
-from app.hosts.remote import FakeRemoteRunner, RemoteRunner, SshRemoteRunner
+from app.hosts.remote import (
+    FakeRemoteRunner,
+    RemoteRequest,
+    RemoteRunner,
+    SshRemoteRunner,
+)
+from app.hosts.survey import SurveyedMachine, SurveyRefused
+from app.hosts.survey import read as survey_machine
 from app.inventory.artefacts import ArtefactStore
 from app.inventory.model import metrics_proxy_enabled
 from app.inventory.replication import ReplicationService, SshTransport, Transport
 from app.inventory.repository import InventoryRepository
 from app.inventory.service import InventoryService
+from app.inventory.wizard import ClusterWizard
 from app.runs.adapter import AnsibleRunnerAdapter, RunAdapter
 from app.runs.install import CollectionInstaller
 from app.runs.service import RunPaths, RunService
@@ -238,6 +250,40 @@ def _fake_tags() -> list[str]:
     return ["latest", __version__, ahead]
 
 
+def _read_machine(
+    remote: RemoteRunner, keys: RunPaths, user: str, address: str
+) -> SurveyedMachine:
+    """One machine read for the cluster wizard, with the keys a run offers."""
+
+    def request(target: str, command: str) -> RemoteRequest:
+        return RemoteRequest(
+            address=target,
+            user=user,
+            command=command,
+            private_key_file=keys.private_key_file,
+            known_hosts_file=keys.known_hosts_file,
+            extra_key_files=keys.extra_key_files(),
+        )
+
+    return survey_machine(remote, request, address)
+
+
+def _fake_machine(own: Callable[[], str | None], address: str) -> SurveyedMachine:
+    """One of the machines the fakes describe, under the development switch.
+
+    The fake reader answers at an address of its own, outside the reference
+    cluster, so this node reads as the cluster's first machine there: the
+    wizard then walks from this node to the two others the scan finds, as it
+    does on a real one.
+    """
+    machine = fake_cluster().get(address)
+    if machine is None and address == own():
+        machine = fake_cluster_machine(0, address=address)
+    if machine is None:
+        raise SurveyRefused(f"The fakes describe no machine at {address}.")
+    return machine
+
+
 def create_app(
     settings: Settings | None = None,
     reader: HostReader | None = None,
@@ -253,6 +299,7 @@ def create_app(
     replication_transport: Transport | None = None,
     remote_runner: RemoteRunner | None = None,
     key_installer: KeyInstaller | None = None,
+    neighbour_prober: Prober | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -682,6 +729,32 @@ def create_app(
         ansible_user=settings.ansible_user,
         runs=app.state.run_service,
         collections_path=resolve_collections,
+    )
+
+    # The cluster wizard: the other machines found by the port this service
+    # answers on, read over the same one SSH connection with the reader this
+    # node uses on itself, and their links probed by a run when reading them
+    # was not enough. Nothing it does writes the inventory: its proposal goes
+    # to the editor. See D82 and D83.
+    app.state.cluster_wizard = ClusterWizard(
+        reader=reader,
+        hostname=hostname,
+        read_machine=(
+            partial(_fake_machine, lambda: app.state.cluster_wizard.own_address())
+            if settings.use_fakes
+            else partial(
+                _read_machine,
+                remote,
+                app.state.run_service.paths,
+                settings.ansible_user,
+            )
+        ),
+        prober=neighbour_prober
+        or (FakeProber(fake_neighbours()) if settings.use_fakes else TlsProber()),
+        runs=app.state.run_service,
+        ssh_dir=settings.ssh_dir,
+        known_hosts_file=settings.known_hosts_file,
+        ansible_user=settings.ansible_user,
     )
 
     install_error_handlers(app)
