@@ -23,6 +23,7 @@ from app.hosts.neighbours import (
     TlsProber,
     addresses,
     health_version,
+    read_response,
     scan,
 )
 
@@ -149,6 +150,53 @@ def test_the_prober_reads_the_name_and_the_version(tmp_path: Path) -> None:
     assert found.hostname == "node2"
     assert found.version == "9.9.9"
     assert found.fingerprint.startswith("SHA256:")
+
+
+def test_a_body_sent_after_the_headers_is_still_read(tmp_path: Path) -> None:
+    """This service writes its headers and its body as two TLS records. A read
+    made between them returned the headers alone, and the machine looked like
+    some other service. The connection is held open after the body, as a
+    server that ignores `Connection: close` would: the length ends the read."""
+    cert_file, key_file = _certificate(tmp_path, "node2")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_file, key_file)
+    released = asyncio.Event()
+
+    async def apart(reader, writer) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        body = b'{"status":"ok","version":"9.9.9"}'
+        writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: %d\r\n\r\n" % len(body))
+        await writer.drain()
+        await asyncio.sleep(0.2)
+        writer.write(body)
+        await writer.drain()
+        await released.wait()
+        writer.close()
+
+    async def main() -> Neighbour | None:
+        server = await asyncio.start_server(apart, "127.0.0.1", 0, ssl=context)
+        port = server.sockets[0].getsockname()[1]
+        async with server:
+            try:
+                return await TlsProber(port=port, timeout=1.5).probe("127.0.0.1")
+            finally:
+                released.set()
+
+    found = asyncio.run(main())
+
+    assert found is not None
+    assert found.version == "9.9.9"
+
+
+def test_a_response_without_a_length_is_read_until_the_connection_closes() -> None:
+    async def main() -> bytes:
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"HTTP/1.1 200 OK\r\n\r\n")
+        reader.feed_data(b'{"status":"ok","version":"9.9.9"}')
+        reader.feed_eof()
+        return await read_response(reader)
+
+    assert health_version(asyncio.run(main())) == "9.9.9"
 
 
 def test_a_whole_wave_of_probes_loads_no_certificate_authority(

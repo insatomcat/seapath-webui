@@ -189,9 +189,7 @@ class TlsProber:
                 ).encode("ascii")
             )
             await writer.drain()
-            raw = await asyncio.wait_for(
-                reader.read(_MAX_RESPONSE_BYTES), self._timeout
-            )
+            raw = await asyncio.wait_for(read_response(reader), self._timeout)
         except (TimeoutError, OSError, ssl.SSLError):
             return None
         finally:
@@ -205,6 +203,43 @@ class TlsProber:
         return Neighbour(
             address=address, hostname=hostname, fingerprint=fingerprint, version=version
         )
+
+
+async def read_response(reader: asyncio.StreamReader) -> bytes:
+    """The response, read until its body is whole, the connection closes, or
+    the bound is reached.
+
+    One read returns whatever has arrived. This service sends its headers and
+    its body as two TLS records, and a read made between the two returns the
+    headers alone: the machine then looked like some other service and was left
+    out, at random, more often the less busy this node was.
+    """
+    raw = b""
+    while len(raw) < _MAX_RESPONSE_BYTES:
+        chunk = await reader.read(_MAX_RESPONSE_BYTES - len(raw))
+        if not chunk:
+            break
+        raw += chunk
+        if _whole(raw):
+            break
+    return raw
+
+
+def _whole(raw: bytes) -> bool:
+    """Whether the body announced by `Content-Length` has all arrived."""
+    head, separator, body = raw.partition(b"\r\n\r\n")
+    if not separator:
+        return False
+    for line in head.split(b"\r\n")[1:]:
+        name, _, value = line.partition(b":")
+        if name.strip().lower() == b"content-length":
+            try:
+                return len(body) >= int(value.strip())
+            except ValueError:
+                return False
+    # No length: the body ends where the connection does, which `Connection:
+    # close` asked for.
+    return False
 
 
 def health_version(raw: bytes) -> str | None:
