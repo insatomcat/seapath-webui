@@ -19,6 +19,10 @@ Dates are the date of the release commit. The milestones these versions belong
 to are described in [README.md](README.md), and what remains to be checked on
 real hardware is in [docs/validation.md](docs/validation.md).
 
+## 0.3.246 - 2026-12-06
+
+- fix: choose the machines of the cluster this node already belongs to
+
 ## 0.3.245 - 2026-12-06
 
 - feat: propose a cluster inventory from what the machines report
