@@ -180,9 +180,11 @@ const ClusterWizard = (function () {
         text +=
           " " +
           joined(answer.missing) +
-          (answer.missing.length === 1 ? " does" : " do") +
-          " not answer on port 8006: if it is up, type its administration " +
-          "address below and look again.";
+          (answer.missing.length === 1
+            ? " does not answer on port 8006: if it is up, type its " +
+              "administration address below and look again."
+            : " do not answer on port 8006: if they are up, type their " +
+              "administration addresses below and look again.");
       }
       line.textContent = text;
     } else {

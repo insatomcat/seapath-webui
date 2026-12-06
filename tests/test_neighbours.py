@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from app.hosts.neighbours import (
+    CONCURRENCY,
     FakeProber,
     Neighbour,
     TlsProber,
@@ -116,25 +117,28 @@ def _certificate(directory: Path, name: str) -> tuple[Path, Path]:
     return cert_file, key_file
 
 
+async def _answer_healthz(reader, writer) -> None:
+    await reader.readuntil(b"\r\n\r\n")
+    body = b'{"status":"ok","version":"9.9.9"}'
+    writer.write(
+        b"HTTP/1.1 200 OK\r\ncontent-length: "
+        + str(len(body)).encode()
+        + b"\r\n\r\n"
+        + body
+    )
+    await writer.drain()
+    writer.close()
+
+
 def test_the_prober_reads_the_name_and_the_version(tmp_path: Path) -> None:
     cert_file, key_file = _certificate(tmp_path, "node2")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert_file, key_file)
 
-    async def serve(reader, writer) -> None:
-        await reader.readuntil(b"\r\n\r\n")
-        body = b'{"status":"ok","version":"9.9.9"}'
-        writer.write(
-            b"HTTP/1.1 200 OK\r\ncontent-length: "
-            + str(len(body)).encode()
-            + b"\r\n\r\n"
-            + body
-        )
-        await writer.drain()
-        writer.close()
-
     async def main() -> Neighbour | None:
-        server = await asyncio.start_server(serve, "127.0.0.1", 0, ssl=context)
+        server = await asyncio.start_server(
+            _answer_healthz, "127.0.0.1", 0, ssl=context
+        )
         port = server.sockets[0].getsockname()[1]
         async with server:
             return await TlsProber(port=port).probe("127.0.0.1")
@@ -145,6 +149,39 @@ def test_the_prober_reads_the_name_and_the_version(tmp_path: Path) -> None:
     assert found.hostname == "node2"
     assert found.version == "9.9.9"
     assert found.fingerprint.startswith("SHA256:")
+
+
+def test_a_whole_wave_of_probes_loads_no_certificate_authority(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The first wave is the addresses nearest this node, its cluster among
+    them. Loading the system bundle once per probe, on the event loop, held the
+    loop past the timeout of the connections that wave had opened."""
+    cert_file, key_file = _certificate(tmp_path, "node2")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_file, key_file)
+    prober = TlsProber()
+
+    def refused(*args, **kwargs):
+        raise AssertionError("a probe built or loaded a TLS context")
+
+    monkeypatch.setattr(ssl, "create_default_context", refused)
+    monkeypatch.setattr(ssl.SSLContext, "load_default_certs", refused)
+    monkeypatch.setattr(ssl.SSLContext, "load_verify_locations", refused)
+
+    async def main() -> list[Neighbour | None]:
+        server = await asyncio.start_server(
+            _answer_healthz, "127.0.0.1", 0, ssl=context
+        )
+        prober._port = server.sockets[0].getsockname()[1]
+        async with server:
+            return await asyncio.gather(
+                *(prober.probe("127.0.0.1") for _ in range(CONCURRENCY))
+            )
+
+    found = asyncio.run(main())
+
+    assert [item.version if item else None for item in found] == ["9.9.9"] * CONCURRENCY
 
 
 def test_an_address_where_nothing_listens_is_no_answer() -> None:

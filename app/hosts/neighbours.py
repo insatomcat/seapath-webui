@@ -159,15 +159,21 @@ class TlsProber:
     def __init__(self, port: int = PORT, timeout: float = TIMEOUT_SECONDS) -> None:
         self._port = port
         self._timeout = timeout
+        # One context for every address, holding no certificate authority. A
+        # default context loads the system bundle, synchronously, on the event
+        # loop: built once per address, a wave of them held the loop past the
+        # timeout of the connections it had just opened, and the first wave is
+        # the addresses nearest this node, which is where its cluster is. The
+        # certificate is read, never verified (see the module docstring), so
+        # there is nothing to load.
+        self._context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        self._context.check_hostname = False
+        self._context.verify_mode = ssl.CERT_NONE
 
     async def probe(self, address: str) -> Neighbour | None:
-        context = ssl.create_default_context()
-        # Read, never trusted: see the module docstring.
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
         try:
             reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(address, self._port, ssl=context),
+                asyncio.open_connection(address, self._port, ssl=self._context),
                 self._timeout,
             )
         except (TimeoutError, OSError, ssl.SSLError):
