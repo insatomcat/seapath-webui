@@ -352,9 +352,15 @@ SPDX-License-Identifier: Apache-2.0
         The three machines of the cluster, this one among them. They are looked
         for on <span id="cluster-network">the administration network</span> by
         the port this service answers on: a TLS connection to 8006 and its
-        health check. No SSH connection is made to an address found here.
+        health check. No SSH connection is made to an address found here. The
+        cluster this node already belongs to, read from its own files, comes
+        first.
       </p>
       <p class="loading" id="cluster-scan-loading" hidden>Looking</p>
+      {# What settles the choice, said before the list it settles: the
+         cluster this node already belongs to, or the absence of one. #}
+      <p id="cluster-evidence"></p>
+      <p class="warning" id="cluster-choice-warning" hidden></p>
       <div class="table-scroll">
         <table id="cluster-found">
           <thead>

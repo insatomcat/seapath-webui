@@ -7,7 +7,9 @@ Four steps, each one an act the operator asks for, and none of them writing
 anything this service does not already write:
 
 1. **Find** the other SEAPATH machines on the administration network, by the
-   port this service answers on. See `app/hosts/neighbours.py`.
+   port this service answers on, and say which of them this node's own files
+   already name as members of its cluster. See `app/hosts/neighbours.py` and
+   `app/hosts/membership.py`.
 2. **Read** the three chosen machines over the connection a run makes, with
    the reader this node uses on itself. See `app/hosts/survey.py`. A machine
    other than this one is read only once its host key has been accepted and a
@@ -37,7 +39,8 @@ from pathlib import Path
 from pydantic import BaseModel, Field
 
 from app import __version__
-from app.hosts import neighbours
+from app.hosts import membership, neighbours
+from app.hosts.membership import Membership
 from app.hosts.neighbours import Neighbour, Prober
 from app.hosts.reader import HostReader
 from app.hosts.survey import SurveyedMachine, SurveyRefused
@@ -85,6 +88,10 @@ class WizardState(BaseModel):
 
 class FoundMachine(Neighbour):
     this_node: bool = False
+    member: bool = Field(
+        default=False,
+        description="Named by this node's corosync nodelist or cluster network",
+    )
     host_key: str = Field(
         description=(
             "`local` for this node, whose keys are read off its filesystem, "
@@ -97,8 +104,21 @@ class ScanAnswer(BaseModel):
     network: str
     asked: int
     whole: bool
-    machines: list[FoundMachine]
+    machines: list[FoundMachine] = Field(
+        description=(
+            "This node first, then the members of its cluster, then the "
+            "machines whose host key is accepted, then the others, nearest "
+            "address first"
+        )
+    )
     site_key: bool
+    cluster: Membership | None = Field(
+        default=None, description="The cluster this node already belongs to"
+    )
+    missing: list[str] = Field(
+        default_factory=list,
+        description="Members of that cluster that did not answer on 8006",
+    )
 
 
 class SurveyAnswer(BaseModel):
@@ -137,6 +157,8 @@ class ClusterWizard:
         ssh_dir: Path,
         known_hosts_file: Path,
         ansible_user: str = "ansible",
+        etc_root: Path | None = None,
+        corosync_dir: Path | None = None,
     ) -> None:
         self._reader = reader
         self._hostname = hostname
@@ -146,6 +168,8 @@ class ClusterWizard:
         self._ssh_dir = ssh_dir
         self._known_hosts_file = known_hosts_file
         self._ansible_user = ansible_user
+        self._etc_root = etc_root
+        self._corosync_dir = corosync_dir
 
     # What this node is
 
@@ -161,6 +185,14 @@ class ClusterWizard:
                         f"{address.address}/{address.prefix_length}"
                     )
         return None
+
+    def membership(self) -> Membership | None:
+        """The cluster this node already belongs to, from its own files."""
+        if self._etc_root is None or self._corosync_dir is None:
+            return None
+        return membership.read(
+            self._etc_root, self._corosync_dir, self._reader.network()
+        )
 
     def own_address(self) -> str | None:
         own = self.own_interface()
@@ -183,28 +215,68 @@ class ClusterWizard:
         typed = [_address(item) for item in extra]
         result = await neighbours.scan(own, self._prober, typed)
         accepted = set(known_hosts.read_peers(self._known_hosts_file))
+        cluster = self.membership()
+
+        def member(hostname: str | None) -> bool:
+            return bool(cluster and hostname and cluster.includes(hostname))
+
+        others = [
+            FoundMachine(
+                **neighbour.model_dump(),
+                member=member(neighbour.hostname),
+                host_key="accepted" if neighbour.address in accepted else "unknown",
+            )
+            for neighbour in result.found
+        ]
+
+        def position(found: FoundMachine) -> int:
+            """Where the nodelist puts a member, which is the ring's order."""
+            if cluster is None or not found.member:
+                return 0
+            return next(
+                index
+                for index, item in enumerate(cluster.members)
+                if item.is_called(found.hostname or "")
+            )
+
+        # What settles the choice comes first: the cluster this node is in, in
+        # the order it declares its members, then the machines an operator
+        # already trusts, then distance, which is only a hint.
+        others.sort(
+            key=lambda found: (
+                not found.member,
+                position(found),
+                found.host_key != "accepted",
+                abs(int(ipaddress.ip_address(found.address)) - int(own.ip)),
+            )
+        )
         found = [
             FoundMachine(
                 address=str(own.ip),
                 hostname=self._hostname,
                 version=__version__,
                 this_node=True,
+                member=cluster is not None,
                 host_key="local",
-            )
+            ),
+            *others,
         ]
-        found.extend(
-            FoundMachine(
-                **neighbour.model_dump(),
-                host_key="accepted" if neighbour.address in accepted else "unknown",
-            )
-            for neighbour in result.found
-        )
+        missing = []
+        if cluster is not None:
+            answered = [self._hostname, *(item.hostname or "" for item in others)]
+            missing = [
+                item.shown
+                for item in cluster.members
+                if not any(item.is_called(name) for name in answered if name)
+            ]
         return ScanAnswer(
             network=result.network,
             asked=result.asked,
             whole=result.whole,
             machines=found,
             site_key=self._site_key(),
+            cluster=cluster,
+            missing=missing,
         )
 
     # 2. Read

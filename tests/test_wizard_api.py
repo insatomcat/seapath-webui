@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 
 from app.core.settings import Settings
 from app.hosts import fakecluster
-from app.hosts.neighbours import FakeProber
+from app.hosts.neighbours import FakeProber, Neighbour
 from app.hosts.survey import SurveyRefused
 from app.inventory.wizard import ClusterWizard
 from app.runs import linkprobe
@@ -71,18 +71,56 @@ def _read(address: str) -> object:
 
 
 @pytest.fixture
-def wizard(signed_in: TestClient, settings: Settings, reader) -> TestClient:
+def host_etc(tmp_path: Path) -> Path:
+    """This node's /etc as the quadlet mounts it, before any cluster exists."""
+    root = tmp_path / "host-etc"
+    (root / "corosync").mkdir(parents=True)
+    (root / "hosts").write_text("127.0.0.1 localhost\n")
+    return root
+
+
+@pytest.fixture
+def wizard(
+    signed_in: TestClient, settings: Settings, reader, host_etc: Path
+) -> TestClient:
     application = signed_in.app
+    neighbours = fakecluster.neighbours()
+    # Closer to this node than either of its peers, and in no cluster of its.
+    neighbours["192.168.200.124"] = Neighbour(
+        address="192.168.200.124", hostname="elabo1", version="0.0.0"
+    )
     application.state.cluster_wizard = ClusterWizard(
         reader=reader,
         hostname="node1",
         read_machine=_read,
-        prober=FakeProber(fakecluster.neighbours()),
+        prober=FakeProber(neighbours),
         runs=application.state.run_service,
         ssh_dir=settings.ssh_dir,
         known_hosts_file=settings.known_hosts_file,
+        etc_root=host_etc,
+        corosync_dir=host_etc / "corosync",
     )
     return signed_in
+
+
+def _form_a_cluster(host_etc: Path, *members: str) -> None:
+    """The files `configure_ha` and `network_buildhosts` leave on a member."""
+    (host_etc / "hosts").write_text(
+        "127.0.0.1 localhost\n"
+        + "".join(
+            f"192.168.55.{index} {name} {name}\n"
+            for index, name in enumerate(members, start=1)
+        )
+    )
+    (host_etc / "corosync/corosync.conf").write_text(
+        "nodelist {\n"
+        + "".join(
+            f"  node {{\n    ring0_addr: {name}\n    nodeid: {index}\n  }}\n"
+            for index, name in enumerate(members, start=1)
+        )
+        + "}\n"
+    )
+    (host_etc / "corosync/authkey").write_bytes(b"\0")
 
 
 @pytest.fixture
@@ -128,12 +166,64 @@ def test_the_scan_finds_the_others_and_says_which_can_be_read(
 
     assert answer["network"] == "192.168.200.0/24"
     assert answer["whole"] is True
+    assert answer["cluster"] is None
     found = {m["address"]: m for m in answer["machines"]}
-    assert list(found) == [THIS_NODE, *PEERS]
+    # In no cluster yet, so the nearest first, which is a hint and no more.
+    assert list(found) == [
+        THIS_NODE,
+        "192.168.200.124",
+        "192.168.200.123",
+        "192.168.200.122",
+    ]
     assert found[THIS_NODE]["this_node"] is True
     assert found[THIS_NODE]["host_key"] == "local"
     assert found["192.168.200.122"]["hostname"] == "node2"
     assert found["192.168.200.122"]["host_key"] == "unknown"
+    assert not any(machine["member"] for machine in answer["machines"])
+
+
+def test_the_cluster_this_node_is_in_outranks_the_nearest_addresses(
+    wizard: TestClient, host_etc: Path
+) -> None:
+    _form_a_cluster(host_etc, "node1", "node2", "node3")
+
+    answer = wizard.post("/api/v1/inventory/wizard/scan", json={}).json()
+
+    assert answer["cluster"]["source"] == "corosync"
+    # The members in the order the nodelist declares them, which is the ring,
+    # and the nearest machine last.
+    assert [m["address"] for m in answer["machines"]] == [
+        THIS_NODE,
+        "192.168.200.122",
+        "192.168.200.123",
+        "192.168.200.124",
+    ]
+    assert [m["member"] for m in answer["machines"]] == [True, True, True, False]
+    assert answer["missing"] == []
+
+
+def test_an_accepted_host_key_outranks_distance(
+    wizard: TestClient, settings: Settings
+) -> None:
+    known_hosts.accept_peers(
+        settings.known_hosts_file,
+        {"192.168.200.122": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIpeer"]},
+    )
+
+    answer = wizard.post("/api/v1/inventory/wizard/scan", json={}).json()
+
+    assert [m["address"] for m in answer["machines"]][1] == "192.168.200.122"
+
+
+def test_a_member_that_does_not_answer_is_named(
+    wizard: TestClient, host_etc: Path
+) -> None:
+    _form_a_cluster(host_etc, "node1", "node2", "node4")
+
+    answer = wizard.post("/api/v1/inventory/wizard/scan", json={}).json()
+
+    assert answer["missing"] == ["node4"]
+    assert [m["member"] for m in answer["machines"]][:3] == [True, True, False]
 
 
 def test_only_an_administrator_looks_for_machines(

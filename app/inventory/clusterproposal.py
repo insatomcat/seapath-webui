@@ -251,6 +251,7 @@ def propose(data: WizardInput) -> Proposal:
         return Proposal(notes=context.notes)
 
     names = _names(context, machines)
+    _memberships(context, machines, names)
     roles = _roles(context, machines, names)
     admin = {machine.address: _admin(context, machine) for machine in machines}
     links = _cluster_links(context, machines, names, admin)
@@ -342,6 +343,58 @@ def _names(context: _Context, machines: list[SurveyedMachine]) -> dict[str, str]
         elif chosen.count(name) > 1:
             context.note(Level.ERROR, f"Two machines are called {name}.", address)
     return names
+
+
+# The clusters the machines already belong to
+
+
+def _memberships(
+    context: _Context, machines: list[SurveyedMachine], names: dict[str, str]
+) -> None:
+    """Refuse to put together machines that already belong to other clusters.
+
+    What a machine's corosync nodelist or cluster network says is settled, and
+    it outranks the choice made on the administration network. Converging a
+    proposal that mixes two clusters would reform a running cluster around
+    machines it does not know, so it is an error rather than a remark.
+    """
+    belonging = [machine for machine in machines if machine.membership]
+    if not belonging:
+        return
+    mixed = False
+    for machine in belonging:
+        membership = machine.membership
+        assert membership is not None
+        outsiders = [
+            names[other.address]
+            for other in machines
+            if other is not machine and not membership.includes(other.identity.hostname)
+        ]
+        if not outsiders:
+            continue
+        mixed = True
+        context.note(
+            Level.ERROR,
+            (
+                f"{names[machine.address]} already belongs to a cluster of "
+                f"{_enumerate([member.shown for member in membership.members])}, "
+                f"read from {membership.described()}, and "
+                f"{_enumerate(outsiders)} "
+                f"{'is' if len(outsiders) == 1 else 'are'} not part of it. "
+                "Choose the machines of that cluster: converging this proposal "
+                "would reform it around machines it does not know."
+            ),
+            machine.address,
+        )
+    if not mixed:
+        context.note(
+            Level.INFO,
+            (
+                "These three machines already form a cluster, read from "
+                f"{belonging[0].membership.described()}. The proposal "
+                "describes it as it stands."
+            ),
+        )
 
 
 # Roles
@@ -501,6 +554,29 @@ def _cluster_links(
         pair, evidence = _pair(machine, offered, nearby, following, previous, observed)
         pairs[machine.address] = pair
         found[machine.address] = ([], evidence)
+
+    # The cluster network contradicting the choice. A port that has a carrier
+    # and sees somebody, on a machine none of whose ports sees one of the
+    # other two, is cabled to a machine that was not chosen.
+    for machine in machines:
+        if seen[machine.address]:
+            continue
+        elsewhere = [
+            observation.interface
+            for observation in observed.get(machine.address, [])
+            if observation.carrier and observation.neighbours
+        ]
+        if elsewhere:
+            context.note(
+                Level.WARNING,
+                (
+                    f"The probe saw machines at the other end of "
+                    f"{_enumerate(elsewhere)} on {names[machine.address]}, and "
+                    "none of them is one of the three chosen. If these are its "
+                    "ring ports, it is cabled to other machines."
+                ),
+                machine.address,
+            )
 
     # A machine whose cables were not seen borrows the names another machine
     # was seen using, which is right on identical hardware and a guess

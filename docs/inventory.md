@@ -483,6 +483,11 @@ probes the ring ports to see which one is cabled to which machine. The
 reasoning is [D82](decisions.md#d82) and, for the probe,
 [D83](decisions.md#d83).
 
+The cluster a node already belongs to decides which machines are chosen: the
+corosync nodelist of a formed cluster, or the machines `/etc/hosts` places on
+the network of `team0`. A machine outside it is refused, at the first step on
+this node and in the proposal for every machine read.
+
 | Read on each machine | Becomes |
 |---|---|
 | everything the standalone seed reads, above | the same variables, per host or once in `all.vars` when the three agree |

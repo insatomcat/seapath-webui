@@ -127,15 +127,85 @@ const ClusterWizard = (function () {
     }
     const found = state.scan.machines.map((machine) => machine.address);
     state.chosen = state.chosen.filter((address) => found.includes(address));
-    if (!state.chosen.length) {
-      state.chosen = found.slice(0, MACHINES);
+    if (state.chosen.length <= 1) {
+      // Only what the cluster network settled is ticked. On a node in no
+      // cluster yet that is this node alone: an address on the
+      // administration network says nothing about where the cables go.
+      state.chosen = state.scan.machines
+        .filter((machine) => machine.this_node || machine.member)
+        .map((machine) => machine.address)
+        .slice(0, MACHINES);
     }
     renderFound();
+  }
+
+  function clusterSource(cluster) {
+    return cluster.source === "corosync"
+      ? "its corosync configuration"
+      : "its cluster network " + cluster.network;
+  }
+
+  function memberNames(cluster) {
+    return cluster.members.map((member) => member.names[member.names.length - 1]);
+  }
+
+  function joined(list) {
+    if (list.length < 2) {
+      return list.join("");
+    }
+    return list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+  }
+
+  // The machines chosen that this node's own cluster does not count.
+  function outsiders() {
+    if (!state.scan || !state.scan.cluster) {
+      return [];
+    }
+    return state.scan.machines
+      .filter((machine) => state.chosen.includes(machine.address) && !machine.member)
+      .map((machine) => machine.hostname || machine.address);
+  }
+
+  function renderEvidence() {
+    const answer = state.scan;
+    const line = element("cluster-evidence");
+    if (answer.cluster) {
+      let text =
+        "This node already belongs to a cluster of " +
+        joined(memberNames(answer.cluster)) +
+        ", read from " +
+        clusterSource(answer.cluster) +
+        ". Those are the machines chosen.";
+      if (answer.missing.length) {
+        text +=
+          " " +
+          joined(answer.missing) +
+          (answer.missing.length === 1 ? " does" : " do") +
+          " not answer on port 8006: if it is up, type its administration " +
+          "address below and look again.";
+      }
+      line.textContent = text;
+    } else {
+      line.textContent =
+        "This node belongs to no cluster yet, and an address on the " +
+        "administration network says nothing about where the cables go. Tick " +
+        "the two machines cabled to this one: once they can be read, the " +
+        "link probe shows whether they are.";
+    }
+    const strangers = outsiders();
+    const warning = element("cluster-choice-warning");
+    warning.textContent = strangers.length
+      ? joined(strangers) +
+        (strangers.length === 1 ? " is" : " are") +
+        " not in this node's cluster. A proposal mixing two clusters is refused."
+      : "";
+    warning.hidden = strangers.length === 0;
   }
 
   function renderFound() {
     const answer = state.scan;
     element("cluster-network").textContent = answer.network;
+    renderEvidence();
     const body = document.querySelector("#cluster-found tbody");
     body.replaceChildren();
     const here = answer.machines.find((machine) => machine.this_node);
@@ -163,6 +233,8 @@ const ClusterWizard = (function () {
       const name = make("span", machine.hostname || "(no name)");
       if (machine.this_node) {
         name.append(make("span", " this node", "help"));
+      } else if (machine.member) {
+        name.append(" ", make("span", "this node's cluster", "tag"));
       }
       const version = make("span", machine.version || "");
       if (here && machine.version && machine.version !== here.version) {
@@ -807,6 +879,15 @@ const ClusterWizard = (function () {
       }
       if (state.chosen.length !== MACHINES) {
         return "Choose three machines: a SEAPATH cluster is three.";
+      }
+      const strangers = outsiders();
+      if (strangers.length) {
+        return (
+          "Choose the machines of this node's cluster: " +
+          joined(strangers) +
+          (strangers.length === 1 ? " is" : " are") +
+          " not one of them."
+        );
       }
     }
     if (step === 1) {

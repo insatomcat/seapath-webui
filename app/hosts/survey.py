@@ -23,6 +23,10 @@ record. It reads, and nothing else. Two choices in it are deliberate:
   the reader looks at, and the account list of a machine has no reason to
   travel further than the question asked of it.
 
+`/etc/hosts` and `corosync.conf` travel whole: they say which cluster the
+machine already belongs to (see `app/hosts/membership.py`), and neither holds a
+secret.
+
 Two readings are added that the local reader cannot make from inside its
 container, because it has no `/run/udev`: the filesystem or partition table
 signature of each whole disk, which is what separates an empty disk from one
@@ -47,7 +51,9 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from app.hosts import membership
 from app.hosts.local import LocalHostReader
+from app.hosts.membership import Membership
 from app.hosts.models import (
     BlockDevice,
     CpuReading,
@@ -109,6 +115,8 @@ v=$(grep -E '^[^:]*:[^:]*:1000:' "$R/etc/passwd" 2>/dev/null) \
   && out F /etc/passwd && printf '%s\n' "$v"
 d /etc/corosync
 e /etc/corosync/authkey
+f /etc/corosync/corosync.conf
+f /etc/hosts
 f /etc/containers/systemd/seapath-webui.container
 f /proc/uptime
 f /proc/sys/kernel/osrelease
@@ -194,6 +202,8 @@ class SurveyedMachine(BaseModel):
     """NICs that are SR-IOV functions of another one, never a cluster port."""
     admin_up: list[str] = Field(default_factory=list)
     """The interfaces somebody brought up, whatever their carrier says."""
+    membership: Membership | None = None
+    """The cluster the machine already belongs to, as its own files say."""
     lower: dict[str, str] = Field(default_factory=dict)
     """The device each VLAN or macvlan interface sits on, by name.
 
@@ -246,6 +256,7 @@ def parse(address: str, output: str) -> SurveyedMachine:
                 for device in disks.devices
             ],
             ptp_interfaces=_with_own_clock(root),
+            membership=membership.read(root / "etc", root / "etc/corosync", network),
             virtual_functions=_virtual_functions(root),
             admin_up=_admin_up(commands.get(_IP_ADDR, "")),
             lower=_lower(commands.get(_IP_ADDR, "")),

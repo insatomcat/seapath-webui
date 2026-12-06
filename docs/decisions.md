@@ -6182,6 +6182,31 @@ would hand an authentication attempt to any machine there, and a machine
 running this service is the machine the wizard is looking for anyway. An
 address outside the network can be typed and is asked the same way.
 
+**The cluster network settles the choice.** The first version ticked this node
+and the next two addresses found. On the demo cluster's administration network,
+shared with other SEAPATH clusters, that chose two machines of another cluster
+for a node whose own files named its two partners. What this node already knows
+outranks everything the scan reports, and it is read on the node itself, with
+nothing sent anywhere (`app/hosts/membership.py`): the nodelist of
+`corosync.conf` when an authkey says a cluster was formed, resolved through the
+lines `network_buildhosts` writes in `/etc/hosts`, and short of that the lines
+of `/etc/hosts` that fall in the network of `team0`. The members found are
+listed first, in the order the nodelist declares them, which is the ring's, and
+they are the machines ticked. A member that does not answer on 8006 is named.
+The other machines follow, those whose host key is accepted first, then by
+distance, and on a node in no cluster nothing but this node is ticked: distance
+is a hint about numbering and says nothing about cables. Moving past the first
+step with a machine outside this node's cluster is refused.
+
+The same files are read on each machine the wizard reads, and the proposal
+refuses three machines one of which belongs to a cluster that does not hold
+the other two, naming that cluster's members and where they were read.
+Converging such a proposal would reform a running cluster around machines it
+does not know. Three machines of one cluster are described as they stand. On
+fresh machines, where nothing has formed yet, the cluster network can only
+speak once the three can be read and probed together: the probe then says
+when a machine's ports see somebody and none of the other two.
+
 **Reading goes over the connection a run makes.** A machine other than this
 one is read once an operator has accepted its host key and the site key is
 installed, which is exactly what a run of `seapath_setup_main` needs, so a

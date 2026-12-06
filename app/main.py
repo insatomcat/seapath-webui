@@ -755,6 +755,10 @@ def create_app(
         ssh_dir=settings.ssh_dir,
         known_hosts_file=settings.known_hosts_file,
         ansible_user=settings.ansible_user,
+        # The host's own /etc/hosts, which `network_buildhosts` writes, and
+        # its corosync directory, both mounted read only by the quadlet.
+        etc_root=settings.host_etc_root,
+        corosync_dir=settings.host_root / "etc/corosync",
     )
 
     install_error_handlers(app)

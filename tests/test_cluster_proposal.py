@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from app.hosts.membership import Member, Membership, Source
 from app.hosts.models import InterfaceAddress, NetworkInterface
 from app.inventory.clusterproposal import (
     Evidence,
@@ -456,3 +457,70 @@ def test_an_observation_of_an_unknown_mac_reaches_nobody() -> None:
 
     assert proposal.ready
     assert not any("eno9" in note.message for note in proposal.notes)
+
+
+# The clusters the machines already belong to
+
+
+def _belonging(*hostnames: str) -> Membership:
+    return Membership(
+        source=Source.COROSYNC,
+        network="192.168.55.0/24",
+        members=[
+            Member(names=[name], cluster_address=f"192.168.55.{index}")
+            for index, name in enumerate(hostnames, start=1)
+        ],
+    )
+
+
+def test_a_machine_of_another_cluster_is_refused_with_its_members_named() -> None:
+    machines = clusterfixture.machines()
+    machines[0].membership = _belonging("node1", "ccv2", "ccv3")
+
+    proposal = _propose(machines=machines)
+
+    errors = _errors(proposal)
+    assert any(
+        "node1 already belongs to a cluster of node1, ccv2 and ccv3" in message
+        and "node2 and node3 are not part of it" in message
+        for message in errors
+    ), errors
+    assert not proposal.ready
+
+
+def test_three_machines_of_one_cluster_are_described_as_they_stand() -> None:
+    machines = clusterfixture.machines()
+    for machine in machines:
+        machine.membership = _belonging("node1", "node2", "node3")
+
+    proposal = _propose(machines=machines)
+
+    assert proposal.ready, proposal.notes
+    assert any("already form a cluster" in n.message for n in proposal.notes)
+
+
+def test_a_probe_seeing_only_other_machines_says_so() -> None:
+    links = [
+        (
+            link.model_copy(update={"neighbours": ["02:00:00:00:00:01"]})
+            if link.address == "192.168.200.121"
+            else link
+        )
+        for link in clusterfixture.probe()
+    ]
+    # The other two no longer see node1 either: its cables go elsewhere.
+    owned = {clusterfixture.mac(0, nic) for nic in ("eno2", "eno3", "eno12419")}
+    links = [
+        link.model_copy(
+            update={"neighbours": [m for m in link.neighbours if m not in owned]}
+        )
+        for link in links
+    ]
+
+    proposal = _propose(links=links)
+
+    assert any(
+        "none of them is one of the three chosen" in note.message
+        and note.host == "192.168.200.121"
+        for note in proposal.notes
+    )

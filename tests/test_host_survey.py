@@ -152,3 +152,23 @@ def test_a_machine_that_refuses_says_what_ssh_answered() -> None:
 
 def test_the_command_sent_reads_from_the_root_of_the_machine() -> None:
     assert survey.SCRIPT.startswith("R=''\n")
+
+
+def test_the_cluster_a_machine_is_in_travels_with_it(tmp_path: Path) -> None:
+    root = build_host_tree(tmp_path / "machine")
+    (root / "etc/corosync").mkdir(parents=True, exist_ok=True)
+    (root / "etc/corosync/authkey").write_text("SECRET-MATERIAL")
+    (root / "etc/corosync/corosync.conf").write_text(
+        "nodelist {\n  node {\n    ring0_addr: node1\n  }\n"
+        "  node {\n    ring0_addr: node2\n  }\n}\n"
+    )
+    (root / "etc/hosts").write_text(
+        "127.0.0.1 localhost\n192.168.55.1 node1 ccv1\n192.168.55.2 node2 ccv2\n"
+    )
+
+    output = _run(root)
+    machine = survey.parse("192.168.200.121", output)
+
+    assert "SECRET-MATERIAL" not in output
+    assert machine.membership is not None
+    assert [m.shown for m in machine.membership.members] == ["ccv1", "ccv2"]
