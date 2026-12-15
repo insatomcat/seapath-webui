@@ -74,6 +74,15 @@ cases make that worth the trouble:
   key under a name nobody recognises. Our lines are deduplicated by key, so the
   stale one goes.
 
+The addresses observed are those of the interface carrying the default route,
+plus the `ansible_host` the inventory gives this node when one of its
+interfaces carries it. The second is where a run connects. On an administration
+network with no gateway it is the only one, and before it was taken every run
+into the machine the service runs on ended on `Host key verification failed`,
+however often the service restarted. The same repair is made before every run,
+and before an SSH reading into an address `known_hosts` holds no key for, so an
+address that came up after the start is trusted at the next connection.
+
 ### The host key, on the first connection
 
 A first SSH connection to a machine whose host key is unknown either prompts,

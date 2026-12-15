@@ -17,9 +17,12 @@ is to look at the UI and find out why.
 from __future__ import annotations
 
 import logging
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from app.hosts.reader import HostReader
+from app.hosts.remote import RemoteRequest, RemoteRunner
 from app.inventory.service import InventoryService
 from app.runs import catalogue
 from app.runs.service import RunService
@@ -30,21 +33,59 @@ from app.trust.service import TrustService
 logger = logging.getLogger(__name__)
 
 
-def node_addresses(reader: HostReader) -> list[str]:
-    """The addresses a connection from this node would arrive from.
+def node_addresses(reader: HostReader, declared: str | None = None) -> list[str]:
+    """The addresses a connection from this node to itself arrives from.
 
-    Used for the `from=` restriction on the installed key. Only the interface
-    carrying the default route is taken: adding every address on the machine
-    would turn a restriction into a formality.
+    Used for the `from=` restriction on the installed key, and as the names
+    `known_hosts` records this machine's keys under. Two kinds qualify: the
+    addresses of the interface carrying the default route, which is what the
+    inventory form proposes as `ansible_host`, and `declared`, the
+    `ansible_host` the inventory gives this node, when one of its interfaces
+    carries it. The second is where a run connects, and on a machine whose
+    administration network has no gateway it is the only one: with the first
+    alone, every run into that machine ended on `Host key verification
+    failed`, however often the service restarted.
+
+    Adding every address on the machine would turn a restriction into a
+    formality.
     """
     network = reader.network()
-    return [
+    addresses = [
         address.address
         for interface in network.interfaces
         if interface.name == network.default_route_interface
         for address in interface.addresses
         if address.family == "inet"
     ]
+    carried = {
+        address.address
+        for interface in network.interfaces
+        if interface.kind != "loopback"
+        for address in interface.addresses
+        if address.family == "inet"
+    }
+    if declared and declared in carried and declared not in addresses:
+        addresses.append(declared)
+    return addresses
+
+
+def declared_address(inventory: InventoryService) -> str | None:
+    """The `ansible_host` the inventory gives this node, if it names one.
+
+    None when there is no inventory yet, or none of its entries is this node:
+    the default route is then all there is to go by.
+    """
+    try:
+        state = inventory.state()
+    except Exception as error:  # pragma: no cover - defensive
+        logger.error("Could not read this node's inventory entry: %s", error)
+        return None
+    if state.inventory is None or state.this_host is None:
+        return None
+    node = state.inventory.hosts.get(state.this_host)
+    if node is None or not node.ansible_host:
+        return None
+    return node.ansible_host.strip() or None
 
 
 # The image symlinks these into /run/host/etc, which the quadlet mounts from the
@@ -160,7 +201,7 @@ def run_startup_tasks(
 ) -> None:
     check_account_files()
 
-    addresses = node_addresses(reader)
+    addresses = node_addresses(reader, declared_address(inventory))
     _provision_self_trust(trust, hostname, addresses)
 
     try:
@@ -197,20 +238,24 @@ def refresh_local_trust(
     reader: HostReader,
     trust: TrustService,
     settings,
+    inventory: InventoryService | None = None,
 ) -> None:
     """Bring the self trust and `known_hosts` up to this node's addresses now.
 
-    Called before every run. The start reads the addresses once, and a service
-    that starts before the administration address is up, or outlives a change
-    of it, records none: the run into this very machine then ends on `Host key
-    verification failed`, and the `from=` clause would refuse it right after.
-    Both calls are idempotent and write nothing when nothing moved.
+    Called before every run, and before an SSH reading into an address that
+    `known_hosts` holds no key for (see `RefreshingRemoteRunner`). The start
+    reads the addresses once, and a service that starts before the
+    administration address is up, or outlives a change of it, records none:
+    the connection into this very machine then ends on `Host key verification
+    failed`, and the `from=` clause would refuse it right after. Both calls are
+    idempotent and write nothing when nothing moved.
 
     Never raises. A launch goes ahead when the repair fails: the run then fails
     on the connection and says so, which is where the operator looks.
     """
     try:
-        addresses = node_addresses(reader)
+        declared = declared_address(inventory) if inventory is not None else None
+        addresses = node_addresses(reader, declared)
     except Exception as error:  # pragma: no cover - defensive
         logger.error("Could not read this node's addresses: %s", error)
         return
@@ -223,6 +268,36 @@ def refresh_local_trust(
         )
     except OSError as error:
         logger.error("Could not record the local host keys: %s", error)
+
+
+class RefreshingRemoteRunner:
+    """The SSH readings, with the repair a run gets before it connects.
+
+    A reading reaches this node at its administration address like any other
+    machine of the inventory: the wizard reading it for the cluster proposal,
+    its journal, its disks. On a node whose service started before that
+    address was up, only a run repaired the trust, so this machine was the one
+    every reading failed on with `Host key verification failed` until the
+    first run, while the machines an operator had accepted answered.
+
+    The repair is made only for an address `known_hosts` names no key for,
+    which is what the steady state never meets, so a journal fanning out to
+    every machine reads one small file per machine and writes nothing. A peer
+    nobody accepted a key for gets a repair that changes nothing, and then the
+    refusal it should get. The lock keeps the readings of one fan out from
+    rewriting `authorized_keys` together.
+    """
+
+    def __init__(self, inner: RemoteRunner, refresh: Callable[[], None]) -> None:
+        self._inner = inner
+        self._refresh = refresh
+        self._lock = threading.Lock()
+
+    def run(self, request: RemoteRequest) -> str:
+        if request.address not in known_hosts.recorded_names(request.known_hosts_file):
+            with self._lock:
+                self._refresh()
+        return self._inner.run(request)
 
 
 def _local_names(hostname: str, addresses: list[str]) -> list[str]:

@@ -46,6 +46,7 @@ from app.core.auth import (
     UnixGroupDirectory,
 )
 from app.core.bootstrap import (
+    RefreshingRemoteRunner,
     collections_root,
     refresh_local_trust,
     run_startup_tasks,
@@ -460,7 +461,11 @@ def create_app(
         # again rather than remembered.
         node_distribution=lambda: reader.node_identity().seapath_distro,
         before_launch=lambda: refresh_local_trust(
-            hostname, reader, app.state.trust_service, settings
+            hostname,
+            reader,
+            app.state.trust_service,
+            settings,
+            app.state.inventory_service,
         ),
     )
 
@@ -491,6 +496,18 @@ def create_app(
     # share the one that was built.
     remote = remote_runner or (
         FakeRemoteRunner(rbd_answers()) if settings.use_fakes else SshRemoteRunner()
+    )
+    # A reading into this node at its administration address needs the trust
+    # a run repairs before it connects, and gets the same repair.
+    remote = RefreshingRemoteRunner(
+        remote,
+        lambda: refresh_local_trust(
+            hostname,
+            reader,
+            app.state.trust_service,
+            settings,
+            app.state.inventory_service,
+        ),
     )
     # A machine carrying `deploy_metrics_proxy_enabled` serves every exporter
     # of this fan out on its own path of one TLS port and serves none of them
