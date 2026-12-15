@@ -19,6 +19,10 @@ Dates are the date of the release commit. The milestones these versions belong
 to are described in [README.md](README.md), and what remains to be checked on
 real hardware is in [docs/validation.md](docs/validation.md).
 
+## 0.3.250 - 2026-12-15
+
+- fix: trust this node at the address its inventory gives it
+
 ## 0.3.249 - 2026-12-08
 
 - collection: seapathalloc e8f5ad72
