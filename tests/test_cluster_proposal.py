@@ -499,6 +499,21 @@ def test_three_machines_of_one_cluster_are_described_as_they_stand() -> None:
     assert any("already form a cluster" in n.message for n in proposal.notes)
 
 
+def test_a_cable_heard_from_one_end_only_is_read_from_that_end() -> None:
+    # node1's two ring ports were up before the probe: it sent nothing on
+    # them, so it heard nobody, while node2 and node3 heard node1 on theirs.
+    links = [
+        (
+            link.model_copy(update={"neighbours": [], "sent": False})
+            if link.address == "192.168.200.121" and link.interface in ("eno2", "eno3")
+            else link
+        )
+        for link in clusterfixture.probe()
+    ]
+
+    assert _propose(links=links).document == _propose().document
+
+
 def test_a_probe_seeing_only_other_machines_says_so() -> None:
     links = [
         (

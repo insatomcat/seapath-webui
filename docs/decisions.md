@@ -6277,31 +6277,53 @@ root, for the ports the page listed and no other:
 1. bring up a port that is down, has no `master` and carries no address, and
    remember it;
 2. wait eight seconds for the links to negotiate;
-3. on each port the run brought up, send three ICMPv6 echoes to `ff02::1`,
-   the all-nodes address of that link, from its link-local address;
-4. print, per listed port, its carrier, its speed and the link-layer
-   addresses in its neighbour table;
+3. listen for nine seconds on every listed port for frames of ethertype
+   `0x88B5`, the IEEE 802 local experimental one, carrying the probe's
+   marker, and at 1.5, 4.5 and 7.5 seconds send one such frame, to the
+   broadcast address, on each port the run brought up;
+4. print, per listed port, its carrier, its speed, whether it sent, and the
+   source address of every frame heard on it, which is the MAC of the port at
+   the other end of the cable;
 5. bring down, in an `always` block, every port step 1 brought up.
 
-A port that was up already is read in step 4 and nothing is sent on it: it
-belongs to something, a PTP port or a guest's. The ports listed are those
+A port that was up already is listened on in step 3 and nothing is sent on
+it: it belongs to something, a PTP port or a guest's. Its other end, when the
+probe brought that one up, still hears nobody from it, so the proposal reads
+each cable from both ends: what one end heard is also written into the
+observation of the other.
+
+Every machine starts step 3 at the same task of the play, within a second or
+so of the others. A frame sent at 7.5 seconds still reaches a machine that
+started listening up to 7.5 seconds later, and a machine that started that
+much earlier is still listening when the frames of the other one go out at
+1.5, so the exchange does not depend on the machines being in step. The step
+is a Python script given to `python3 -I` on its standard input, with a raw
+`AF_PACKET` socket per port; the suite runs that same text against a simulated
+link. The ports listed are those
 `candidates` offers, which leaves out the administration interface, its
 lower device and its bond or bridge ports, every virtual function, and every
 NIC carrying an IPv4 address. The answer comes back into the run's own
 directory through `copy` delegated to this node. Nothing is written on the
-machines, no file and no configuration, and no address is assigned beyond the
-link-local one the kernel gives a port that comes up.
+machines, no file and no configuration, and no address is assigned: a frame
+needs none, and leaves no neighbour entry and no route behind.
+
+The first version of this decision sent three ICMPv6 echoes to `ff02::1`
+from each port's link-local address, and read the neighbour table. SEAPATH
+boots with `ipv6.disable=1`, set by `configure_seapath_distro` and checked by
+cukinia, so the ports never had a link-local address, the echoes never went
+out, and on real machines the probe saw carriers and nobody at the other end.
+IPv4 offers nothing better, since the ports carry no address and assigning one
+would be configuring them. A raw frame needs no IP stack at all.
 
 **Why this is allowed, and where it stops.** [AGENTS.md](../AGENTS.md) holds
 that this service never configures a machine directly. The probe changes no
 desired state: it leaves every port as it found it, and what it changes for
-eight seconds is the operational state of ports that carry nothing yet. It
-goes through the run adapter, as everything that reaches a machine does. The
-exception is bounded to this: down, unconfigured, listed ports, brought up and
-back down within one run, and three echoes on each. A run cut between steps 1
-and 5 leaves a port up with no address and nothing attached, carrying no
-traffic of a guest, until a convergence configures it or the machine
-reboots. Reading
-the cabling some other way was weighed: LLDP needs the links up as well and a
-daemon on every machine, and asking the operator is what the wizard does when
-the probe is skipped.
+about twenty seconds is the operational state of ports that carry nothing
+yet. It goes through the run adapter, as everything that reaches a machine
+does. The exception is bounded to this: down, unconfigured, listed ports,
+brought up and back down within one run, and three frames on each. A run cut
+between steps 1 and 5 leaves a port up with no address and nothing attached,
+carrying no traffic of a guest, until a convergence configures it or the
+machine reboots. Reading the cabling some other way was weighed: LLDP needs
+the links up as well and a daemon on every machine, and asking the operator is
+what the wizard does when the probe is skipped.

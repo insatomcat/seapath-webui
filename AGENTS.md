@@ -35,11 +35,12 @@ never rewrite, and nothing else on that server. D57 records it.
 The link probe of the cluster wizard changes the state of a machine's ports
 through no upstream role, and it is bounded the same way. It is a generated
 play behind a confirmation naming the machines and the ports. It brings up the
-listed ports that are down, with no master and no address, sends three ICMPv6
-echoes on each of those and on no other, and brings them back down in an
-`always` block. No file is written on the machine and no other property of a
-link changes. Do not grow it into configuring a port: that is
-`network_systemdnetworkd` reading the inventory. D83 records it.
+listed ports that are down, with no master and no address, sends three
+Ethernet frames of ethertype `0x88B5` on each of those and on no other, listens
+on the listed ports, and brings them back down in an `always` block. No file is
+written on the machine and no other property of a link changes. Do not grow it
+into configuring a port: that is `network_systemdnetworkd` reading the
+inventory. D83 records it.
 
 If you find yourself writing `/etc/corosync/corosync.conf`, calling
 `corosync-keygen`, running `cephadm`, or restarting a host service from Python,

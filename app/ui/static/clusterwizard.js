@@ -86,7 +86,16 @@ const ClusterWizard = (function () {
     element(id).hidden = !on;
   }
 
+  // A machine's name, with its address when another machine of the choice
+  // carries the same one, as every machine fresh from the ISO does.
   function hostname(address) {
+    const name = plainName(address);
+    const machines = state.survey ? state.survey.machines : [];
+    const twins = machines.filter((machine) => machine.identity.hostname === name);
+    return twins.length > 1 ? name + " (" + address + ")" : name;
+  }
+
+  function plainName(address) {
     const read = state.survey
       ? state.survey.machines.find((machine) => machine.address === address)
       : null;
@@ -312,7 +321,7 @@ const ClusterWizard = (function () {
     state.keys.forEach((key) => {
       body.append(
         row([
-          hostname(key.address),
+          plainName(key.address),
           key.address,
           key.key_type,
           make("code", key.fingerprint),
@@ -492,13 +501,14 @@ const ClusterWizard = (function () {
   function askProbe() {
     const targets = probeTargets();
     const listed = targets
-      .map((target) => hostname(target.address) + " (" + target.interfaces.join(", ") + ")")
-      .join(", ");
+      .map((target) => hostname(target.address) + ": " + target.interfaces.join(", "))
+      .join("; ");
     element("cluster-probe-question").textContent =
-      "Bring up for about ten seconds, on " +
+      "Probe " +
       listed +
-      ", the links that are down with no address and no bridge, then bring " +
-      "them down again?";
+      "? Those of these links that are down, with no address and no bridge, are " +
+      "brought up for about twenty seconds, carry three Ethernet frames each, and " +
+      "are brought down again.";
     element("cluster-probe-confirm").hidden = false;
   }
 
@@ -545,6 +555,14 @@ const ClusterWizard = (function () {
     renderProbe();
   }
 
+  function ownMac(address, name) {
+    const machine = (state.survey ? state.survey.machines : []).find(
+      (item) => item.address === address
+    );
+    const nic = machine ? machine.network.interfaces.find((item) => item.name === name) : null;
+    return nic && nic.mac ? nic.mac.toLowerCase() : null;
+  }
+
   // Who owns each MAC address, from the readings, so that what a probe saw
   // reads as a machine and a port rather than as an address.
   function owners() {
@@ -552,7 +570,7 @@ const ClusterWizard = (function () {
     (state.survey ? state.survey.machines : []).forEach((machine) => {
       machine.network.interfaces.forEach((nic) => {
         if (nic.mac) {
-          index.set(nic.mac.toLowerCase(), machine.identity.hostname + " " + nic.name);
+          index.set(nic.mac.toLowerCase(), hostname(machine.address) + " " + nic.name);
         }
       });
     });
@@ -590,13 +608,25 @@ const ClusterWizard = (function () {
         : "Probed, and no link reported anything. The questions will ask which links are which.";
     }
     const index = owners();
-    state.probe.observations.forEach((seenOn) => {
+    const observations = state.probe.observations;
+    observations.forEach((seenOn) => {
       const peers = seenOn.neighbours.map((mac) => index.get(mac)).filter(Boolean);
+      // A link that was up before the probe sent nothing, so the machine at
+      // its other end heard nobody. What that end heard says where it goes.
+      const mine = ownMac(seenOn.address, seenOn.interface);
+      observations.forEach((other) => {
+        const far = hostname(other.address) + " " + other.interface;
+        if (other !== seenOn && mine && other.neighbours.includes(mine) && !peers.includes(far)) {
+          peers.push(far);
+        }
+      });
       let text;
       if (peers.length) {
         text = "cabled to " + peers.join(" and ");
+      } else if (seenOn.carrier && seenOn.sent) {
+        text = "a carrier, and no machine of this cluster announced itself at the other end";
       } else if (seenOn.carrier) {
-        text = "a carrier, and no machine of this cluster at the other end";
+        text = "a carrier, up before the probe so nothing was sent on it, and nothing heard";
       } else {
         text = "no carrier";
       }

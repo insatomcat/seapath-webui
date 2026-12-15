@@ -17,17 +17,26 @@ What it does to a machine, all of it:
 - **brings up the links it was given that are down,** and only those that
   carry no address and belong to no bridge or bond. A link that is up was
   brought up by somebody, and is read and left as it is;
-- **waits for them to negotiate,** then reads each one's carrier and speed;
-- **sends three ICMPv6 echo requests to `ff02::1` on each link,** the
-  all-nodes address of the link, from the link local address the kernel gives
-  any interface that comes up. Whatever answers is in the neighbour table
-  afterwards, with its MAC, and the MAC says which machine and which NIC;
+- **waits for them to negotiate;**
+- **sends three Ethernet frames on each link it brought up,** to the
+  broadcast address, with ethertype `0x88B5` (the IEEE 802 local experimental
+  one) and a fixed marker as payload, and listens on every listed link for
+  the frames the other machines send. The source address of a frame heard is
+  the MAC of the NIC at the other end of the cable, and the MAC says which
+  machine and which NIC. It then reads each link's carrier and speed;
 - **puts back down the links it brought up,** in an `always` block, so a probe
   that fails half way still restores them.
 
-It writes no file on the machine and leaves no state behind. The kernel
-forgets the link local address when the link goes down, and the neighbour
-entries with it.
+Frames, rather than any protocol above them, because SEAPATH boots with
+`ipv6.disable=1` and these links carry no IPv4 address: there is no IP stack on
+them to ask anything of. A raw frame needs none, and leaves nothing behind: no
+address, no neighbour entry, no route. It writes no file on the machine.
+
+The frames go out at fixed points of a listening window every machine opens at
+the same task of the play. The machines start that task within a second or so
+of each other, and a frame sent late in the window still reaches a machine
+that started up to that much later, so the exchange does not depend on the
+machines being in step.
 
 The play has the shape [D30](../../docs/decisions.md) gives every play written
 here: generated into the run's staged tree, and an ordinary run otherwise, with
@@ -55,10 +64,9 @@ ENTRY_ID = "probe_cluster_links"
 _GROUP = "seapath_webui_link_probe"
 RESULTS_VARIABLE = "seapath_webui_link_probe_results"
 
-# How long the links are given to negotiate and to finish duplicate address
-# detection before anything is asked of them. Autonegotiation on a gigabit
-# copper port takes up to three seconds, and the link local address is
-# tentative for one more.
+# How long the links are given to negotiate before anything is sent on them.
+# Autonegotiation on a gigabit copper port takes up to three seconds, and a
+# fibre port can take longer.
 SETTLE_SECONDS = 8
 
 # What the kernel accepts as an interface name. Checked before a name reaches
@@ -75,28 +83,125 @@ done
 exit 0
 """
 
-# The echo goes out only on a link this run brought up. A link that was up
-# already belongs to something, a PTP port or a guest's, and is read without
-# sending anything on it: its carrier, and the neighbours it already knows.
-_ASK = r"""for i in $SEAPATH_WEBUI_LINKS; do
-  [ -d "/sys/class/net/$i" ] || continue
-  c=$(cat "/sys/class/net/$i/carrier" 2>/dev/null)
-  s=$(cat "/sys/class/net/$i/speed" 2>/dev/null)
-  v=0
-  ip -6 -o addr show dev "$i" scope link 2>/dev/null | grep -q fe80 && v=1
-  case " $SEAPATH_WEBUI_RAISED " in
-    *" $i "*) raised=1 ;;
-    *) raised=0 ;;
-  esac
-  if [ "$v" = 1 ] && [ "$raised" = 1 ]; then
-    ping -6 -c 3 -w 3 "ff02::1%$i" >/dev/null 2>&1 \
-      || ping6 -c 3 -w 3 -I "$i" ff02::1 >/dev/null 2>&1
-  fi
-  echo "L $i ${c:--} ${s:--} $v"
-  ip -6 neigh show dev "$i" 2>/dev/null \
-    | sed -n 's/.* lladdr \([0-9a-fA-F:]*\).*/N '"$i"' \1/p'
-done
-exit 0
+# What every machine runs, under `python3 -I -`, at the same task of the play.
+# It listens for nine seconds on every listed link, and at 1.5, 4.5 and 7.5
+# seconds sends one frame on each link this run brought up. A link that was up
+# already belongs to something, a PTP port or a guest's: it is listened on, and
+# nothing is sent on it.
+#
+# `probe` takes the sockets, the clock and the wait from its caller, so the
+# suite runs this very text against a simulated link; the machine runs the
+# block under `__main__`, which gives it the real ones.
+#
+# One line per link, `L <name> <carrier> <speed> <sent>`, then one `N <name>
+# <mac>` per machine heard on it.
+_LISTEN = r"""import os
+
+ETHERTYPE = 0x88B5
+MARK = b"seapath-webui link probe"
+BROADCAST = b"\xff" * 6
+PACKET_OUTGOING = 4
+WINDOW = 9.0
+SEND_AT = (1.5, 4.5, 7.5)
+NET = "/sys/class/net"
+
+
+def value(path):
+    try:
+        with open(path) as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
+
+
+def frame(mac):
+    source = bytes.fromhex(mac.replace(":", ""))
+    return (BROADCAST + source + ETHERTYPE.to_bytes(2, "big") + MARK).ljust(60, b"\0")
+
+
+def heard_from(data):
+    if data[12:14] != ETHERTYPE.to_bytes(2, "big"):
+        return None
+    if data[14 : 14 + len(MARK)] != MARK:
+        return None
+    return ":".join("%02x" % byte for byte in data[6:12])
+
+
+def probe(links, raised, open_link, clock, wait):
+    present = [name for name in links if os.path.isdir(NET + "/" + name)]
+    sockets = {}
+    for name in present:
+        try:
+            sockets[name] = open_link(name)
+        except OSError:
+            pass
+    heard = {name: [] for name in present}
+    sent = set()
+    due = list(SEND_AT)
+    start = clock()
+    while True:
+        elapsed = clock() - start
+        while due and due[0] <= elapsed:
+            due.pop(0)
+            for name in present:
+                mac = value(NET + "/" + name + "/address")
+                if name not in raised or name not in sockets or len(mac) != 17:
+                    continue
+                try:
+                    sockets[name].send(frame(mac))
+                    sent.add(name)
+                except OSError:
+                    pass
+        if elapsed >= WINDOW:
+            break
+        for name, data, kind in wait(sockets, min([WINDOW] + due) - elapsed):
+            mac = None if kind == PACKET_OUTGOING else heard_from(data)
+            if mac and mac not in heard[name]:
+                heard[name].append(mac)
+    lines = []
+    for name in present:
+        carrier = value(NET + "/" + name + "/carrier") or "-"
+        speed = value(NET + "/" + name + "/speed") or "-"
+        lines.append("L %s %s %s %d" % (name, carrier, speed, name in sent))
+        lines.extend("N %s %s" % (name, mac) for mac in heard[name])
+    return lines
+
+
+if __name__ == "__main__":
+    import select
+    import socket
+    import time
+
+    def open_link(name):
+        link = socket.socket(
+            socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETHERTYPE)
+        )
+        link.bind((name, ETHERTYPE))
+        return link
+
+    def wait(sockets, timeout):
+        names = {link: name for name, link in sockets.items()}
+        if not names:
+            time.sleep(max(timeout, 0))
+            return []
+        ready = select.select(list(names), [], [], max(timeout, 0))[0]
+        got = []
+        for link in ready:
+            try:
+                data, address = link.recvfrom(2048)
+            except OSError:
+                continue
+            got.append((names[link], data, address[2]))
+        return got
+
+    for line in probe(
+        os.environ.get("SEAPATH_WEBUI_LINKS", "").split(),
+        set(os.environ.get("SEAPATH_WEBUI_RAISED", "").split()),
+        open_link,
+        time.monotonic,
+        wait,
+    ):
+        print(line)
 """
 
 
@@ -128,10 +233,10 @@ class LinkObservation(BaseModel):
     interface: str
     carrier: bool | None = None
     speed_mbps: int | None = None
-    ipv6: bool = False
-    """The link had a link local address to send from."""
+    sent: bool = False
+    """This machine announced itself on the link: the probe brought it up."""
     neighbours: list[str] = Field(default_factory=list)
-    """The MACs that answered on the link, lower case."""
+    """The MACs heard announcing themselves on the link, lower case."""
 
 
 def entry(targets: list[ProbeTarget]) -> PlaybookEntry:
@@ -148,10 +253,11 @@ def entry(targets: list[ProbeTarget]) -> PlaybookEntry:
         preview=Preview.NONE,
         reboots=Reboots.NO,
         disruption=(
-            "Brings up, for a few seconds, the links listed for each machine "
-            "that are down and unconfigured, sends three ICMPv6 echo requests "
-            "to ff02::1 on every listed link, and brings back down the ones it "
-            "brought up. No file is written on any machine."
+            "Brings up, for about twenty seconds, the links listed for each "
+            "machine that are down and unconfigured, sends three Ethernet "
+            "frames of ethertype 0x88B5 on each of those, listens on every "
+            "listed link, and brings back down the ones it brought up. No "
+            "file is written on any machine."
         ),
         requires=[Precondition.SELF_TRUST],
         reviewed=True,
@@ -224,8 +330,11 @@ def play(targets: list[ProbeTarget], ansible_user: str = "ansible") -> str:
                             "ansible.builtin.wait_for": {"timeout": SETTLE_SECONDS},
                         },
                         {
-                            "name": "Ask every link who answers on it",
-                            "ansible.builtin.shell": _ASK,
+                            "name": "Ask every link who is at the other end",
+                            "ansible.builtin.command": {
+                                "argv": ["/usr/bin/python3", "-I", "-"],
+                                "stdin": _LISTEN,
+                            },
                             "environment": {
                                 "SEAPATH_WEBUI_RAISED": (
                                     "{{ seapath_webui_raised.stdout_lines"
@@ -290,13 +399,13 @@ def parse(address: str, text: str) -> list[LinkObservation]:
     for line in text.splitlines():
         fields = line.split()
         if len(fields) == 5 and fields[0] == "L":
-            _, name, carrier, speed, ipv6 = fields
+            _, name, carrier, speed, sent = fields
             links[name] = LinkObservation(
                 address=address,
                 interface=name,
                 carrier=None if carrier == "-" else carrier == "1",
                 speed_mbps=_speed(speed),
-                ipv6=ipv6 == "1",
+                sent=sent == "1",
             )
         elif len(fields) == 3 and fields[0] == "N" and fields[1] in links:
             mac = fields[2].lower()

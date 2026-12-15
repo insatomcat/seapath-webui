@@ -11,6 +11,7 @@ down what it brought up whatever happens in between.
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -84,54 +85,177 @@ def test_what_was_brought_up_is_brought_down_whatever_happens() -> None:
     assert restore["loop"] == "{{ seapath_webui_raised.stdout_lines | default([]) }}"
 
 
-def test_what_is_sent_is_three_echoes_to_the_link_s_all_nodes_address() -> None:
-    script = _plays()[1]["tasks"][0]["block"][2]["ansible.builtin.shell"]
-
-    assert 'ping -6 -c 3 -w 3 "ff02::1%$i"' in script
+def _listen() -> dict:
+    return _plays()[1]["tasks"][0]["block"][2]
 
 
-def test_nothing_is_sent_on_a_link_the_probe_did_not_bring_up() -> None:
-    ask = _plays()[1]["tasks"][0]["block"][2]
+def test_the_listening_step_is_the_script_given_to_python_on_its_input() -> None:
+    listen = _listen()
 
-    assert ask["environment"] == {
+    assert listen["ansible.builtin.command"] == {
+        "argv": ["/usr/bin/python3", "-I", "-"],
+        "stdin": linkprobe._LISTEN,
+    }
+    assert listen["environment"] == {
         "SEAPATH_WEBUI_RAISED": "{{ seapath_webui_raised.stdout_lines | join(' ') }}"
     }
-    assert 'if [ "$v" = 1 ] && [ "$raised" = 1 ]; then' in ask["ansible.builtin.shell"]
+    assert "eno2" not in listen["ansible.builtin.command"]["stdin"]
 
 
-def test_the_echo_goes_out_on_the_raised_links_alone(tmp_path: Path) -> None:
-    # The script itself, under sh, with `ip` and `ping` replaced by stand-ins
-    # that record what they were asked: eno2 was brought up by the run, eno3
-    # was up already, and both have a link-local address.
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    sent = tmp_path / "sent"
-    (bin_dir / "ip").write_text(
-        "#!/bin/sh\n"
-        'case "$*" in *"addr show dev"*"scope link"*) '
-        'echo "2: x inet6 fe80::1/64 scope link";; esac\n'
+class _Link:
+    """One end of a simulated cable: what was sent on it, and what it hears."""
+
+    def __init__(self, name: str, wire: _Wire) -> None:
+        self.name = name
+        self.wire = wire
+        self.sent: list[tuple[float, bytes]] = []
+
+    def send(self, data: bytes) -> int:
+        if self.name in self.wire.down:
+            raise OSError(100, "Network is down")
+        self.sent.append((self.wire.now, data))
+        return len(data)
+
+
+class _Wire:
+    """A clock that moves only when the script waits, and the frames due."""
+
+    def __init__(self, incoming: list[tuple[float, str, bytes, int]]) -> None:
+        self.now = 100.0
+        self.incoming = sorted(incoming, key=lambda item: item[0])
+        self.links: dict[str, _Link] = {}
+        self.down: set[str] = set()
+        self.unopenable: set[str] = set()
+
+    def open(self, name: str) -> _Link:
+        if name in self.unopenable:
+            raise OSError(19, "No such device")
+        self.links[name] = _Link(name, self)
+        return self.links[name]
+
+    def clock(self) -> float:
+        return self.now
+
+    def wait(self, sockets: dict, timeout: float) -> list:
+        until = self.now + timeout
+        due = [item for item in self.incoming if item[0] <= until]
+        if not due:
+            self.now = until
+            return []
+        first = due[0][0]
+        now = [item for item in due if item[0] == first]
+        self.incoming = [item for item in self.incoming if item not in now]
+        self.now = max(self.now, first)
+        return [(name, data, kind) for _, name, data, kind in now if name in sockets]
+
+
+def _frame(source: str, marker: bytes = b"seapath-webui link probe") -> bytes:
+    header = b"\xff" * 6 + bytes.fromhex(source.replace(":", "")) + b"\x88\xb5"
+    return (header + marker).ljust(60, b"\0")
+
+
+def _run(tmp_path: Path, wire: _Wire, links: list[str], raised: set[str]) -> list[str]:
+    """The script the machines receive, with the simulated wire in place."""
+    net = tmp_path / "net"
+    for index, name in enumerate(["eno2", "eno3", "eno12419"]):
+        (net / name).mkdir(parents=True)
+        (net / name / "address").write_text(f"3c:ec:ef:00:01:{index:02x}\n")
+        (net / name / "carrier").write_text("1\n")
+        (net / name / "speed").write_text("1000\n")
+    namespace: dict = {"__name__": "link_probe_under_test"}
+    exec(compile(linkprobe._LISTEN, "listen", "exec"), namespace)
+    namespace["NET"] = str(net)
+    return namespace["probe"](links, raised, wire.open, wire.clock, wire.wait)
+
+
+def test_three_frames_go_out_on_each_raised_link_and_none_elsewhere(
+    tmp_path: Path,
+) -> None:
+    wire = _Wire([])
+
+    _run(tmp_path, wire, ["eno2", "eno3"], {"eno2"})
+
+    sent = wire.links["eno2"].sent
+    assert [round(at - 100.0, 1) for at, _ in sent] == [1.5, 4.5, 7.5]
+    assert {data for _, data in sent} == {_frame("3c:ec:ef:00:01:00")}
+    assert len(sent[0][1]) == 60
+    assert wire.links["eno3"].sent == []
+
+
+def test_the_frames_heard_name_the_other_end(tmp_path: Path) -> None:
+    wire = _Wire(
+        [
+            (101.0, "eno2", _frame("3c:ec:ef:00:02:30"), 0),
+            (104.0, "eno2", _frame("3C:EC:EF:00:02:30"), 0),
+            (102.0, "eno3", _frame("3c:ec:ef:00:03:31"), 0),
+        ]
     )
-    (bin_dir / "ping").write_text(f'#!/bin/sh\necho "$*" >> {sent}\n')
-    for tool in ("ip", "ping"):
-        (bin_dir / tool).chmod(0o755)
-    sys_net = tmp_path / "sys"
-    script = linkprobe._ASK.replace("/sys/class/net", str(sys_net))
-    for name in ("eno2", "eno3"):
-        (sys_net / name).mkdir(parents=True)
-        (sys_net / name / "carrier").write_text("1\n")
 
-    subprocess.run(
-        ["sh", "-c", script],
-        env={
-            "PATH": f"{bin_dir}:/usr/bin:/bin",
-            "SEAPATH_WEBUI_LINKS": "eno2 eno3",
-            "SEAPATH_WEBUI_RAISED": "eno2",
-        },
-        check=True,
+    lines = _run(tmp_path, wire, ["eno2", "eno3"], {"eno2"})
+
+    assert lines == [
+        "L eno2 1 1000 1",
+        "N eno2 3c:ec:ef:00:02:30",
+        "L eno3 1 1000 0",
+        "N eno3 3c:ec:ef:00:03:31",
+    ]
+
+
+def test_only_the_probe_s_own_frames_are_heard(tmp_path: Path) -> None:
+    wire = _Wire(
+        [
+            (101.0, "eno2", _frame("aa:00:00:00:00:01", b"something else"), 0),
+            (102.0, "eno2", _frame("aa:00:00:00:00:02"), 4),
+            (103.0, "eno2", b"\xff" * 6 + bytes(6) + b"\x08\x00" + bytes(46), 0),
+        ]
+    )
+
+    lines = _run(tmp_path, wire, ["eno2"], {"eno2"})
+
+    assert lines == ["L eno2 1 1000 1"]
+
+
+def test_a_frame_late_in_the_window_is_still_heard(tmp_path: Path) -> None:
+    # A machine that started listening seven seconds after this one sends its
+    # first frame at 8.5 seconds of this one's window, and is heard.
+    wire = _Wire([(108.5, "eno2", _frame("3c:ec:ef:00:02:30"), 0)])
+
+    lines = _run(tmp_path, wire, ["eno2"], {"eno2"})
+
+    assert "N eno2 3c:ec:ef:00:02:30" in lines
+    assert wire.now == pytest.approx(109.0)
+
+
+def test_a_link_that_cannot_be_used_is_reported_and_not_sent_on(
+    tmp_path: Path,
+) -> None:
+    wire = _Wire([])
+    wire.unopenable.add("eno3")
+    wire.down.add("eno12419")
+
+    lines = _run(
+        tmp_path, wire, ["eno2", "eno3", "eno12419", "eno9"], {"eno3", "eno12419"}
+    )
+
+    assert lines == ["L eno2 1 1000 0", "L eno3 1 1000 0", "L eno12419 1 1000 0"]
+    assert wire.links["eno12419"].sent == []
+
+
+def test_the_script_runs_as_the_machine_runs_it() -> None:
+    # Under `python3 -I -`, with nothing listed: no socket is opened, the
+    # window passes, and nothing is printed. What compiles and starts here is
+    # what the machine receives.
+    result = subprocess.run(
+        [sys.executable, "-I", "-"],
+        input=linkprobe._LISTEN.replace("WINDOW = 9.0", "WINDOW = 0.1"),
+        env={"SEAPATH_WEBUI_LINKS": "", "SEAPATH_WEBUI_RAISED": ""},
         capture_output=True,
+        text=True,
+        check=True,
+        timeout=10,
     )
 
-    assert sent.read_text().splitlines() == ["-6 -c 3 -w 3 ff02::1%eno2"]
+    assert result.stdout == ""
 
 
 def test_the_answer_comes_back_into_the_run_s_own_directory() -> None:
@@ -186,4 +310,5 @@ def test_the_answers_are_read_back(tmp_path: Path) -> None:
     assert seen["eno3"].carrier is False
     assert seen["eno3"].speed_mbps is None
     assert seen["eno12419"].carrier is None
-    assert not seen["eno12419"].ipv6
+    assert seen["eno2"].sent
+    assert not seen["eno12419"].sent

@@ -537,7 +537,7 @@ def _cluster_links(
 ) -> dict[str, tuple[list[ProposedLink], Evidence]]:
     owners = _mac_owners(machines)
     observed: dict[str, list[LinkObservation]] = {}
-    for observation in context.data.links:
+    for observation in _both_ends(context.data.links, machines, owners):
         observed.setdefault(observation.address, []).append(observation)
 
     found: dict[str, tuple[list[ProposedLink], Evidence]] = {}
@@ -665,6 +665,45 @@ def _mac_owners(machines: list[SurveyedMachine]) -> dict[str, tuple[str, str]]:
     return owners
 
 
+def _both_ends(
+    links: list[LinkObservation],
+    machines: list[SurveyedMachine],
+    owners: dict[str, tuple[str, str]],
+) -> list[LinkObservation]:
+    """Every cable as seen from both of its ends, when one end saw it.
+
+    A machine hears the frames of the other end only when that end sent them,
+    and it sends only on a link the probe brought up. A link that was up
+    already is silent, so the machine at its other end hears nobody, while it
+    heard that machine. A cable joins the same two ports read from either end,
+    so what one end heard is written into the other end's observation too.
+    """
+    own = {
+        (machine.address, interface.name): interface.mac.lower()
+        for machine in machines
+        for interface in machine.network.interfaces
+        if interface.mac
+    }
+    by_place = {
+        (link.address, link.interface): link.model_copy(deep=True) for link in links
+    }
+    for link in links:
+        mine = own.get((link.address, link.interface))
+        if mine is None:
+            continue
+        for mac in link.neighbours:
+            place = owners.get(mac)
+            if place is None or place[0] == link.address:
+                continue
+            other = by_place.setdefault(
+                place,
+                LinkObservation(address=place[0], interface=place[1], carrier=True),
+            )
+            if mine not in other.neighbours:
+                other.neighbours.append(mine)
+    return list(by_place.values())
+
+
 def _neighbours(
     context: _Context,
     machine: SurveyedMachine,
@@ -737,10 +776,11 @@ def _pair(
     ):
         return [towards[following], towards[previous]], Evidence.PROBED
 
-    # Two links with a carrier and nobody seen on them: the probe ran on a
-    # machine without IPv6, or the survey found two links already up. Which
-    # one goes where does not matter to the roles, since both ports join the
-    # one bridge, so the pair is usable and only the order is unseen.
+    # Two links with a carrier and nobody seen on them: both ends were up
+    # before the probe, so neither sent anything, or the survey found two links
+    # already up. Which one goes where does not matter to the roles, since both
+    # ports join the one bridge, so the pair is usable and only the order is
+    # unseen.
     lit = [
         observation.interface
         for observation in observed.get(machine.address, [])

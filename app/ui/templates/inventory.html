@@ -455,10 +455,12 @@ SPDX-License-Identifier: Apache-2.0
         <p class="help">
           On a machine fresh from the ISO the ring ports are down, so nothing
           says where each cable goes. The probe is a run that brings up the
-          listed ports that are down, with no address and no bridge, sends one
-          IPv6 echo on each to see which machine answers, and brings them down
-          again, whatever happens in between. A port in use is left alone,
-          nothing is written on the machines, and the guests are untouched.
+          listed ports that are down, with no address and no bridge, sends on
+          each three Ethernet frames that the machine at the other end of the
+          cable hears and recognises, and brings them down again, whatever
+          happens in between. A port in use is listened on and nothing is sent
+          on it, nothing is written on the machines, and the guests are
+          untouched.
           Skipping it is fine: the questions then ask which port is which.
         </p>
         <div class="actions">

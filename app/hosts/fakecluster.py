@@ -159,7 +159,7 @@ def probe() -> list[LinkObservation]:
                     interface=near[1],
                     carrier=True,
                     speed_mbps=1000,
-                    ipv6=True,
+                    sent=True,
                     neighbours=[mac(*far)],
                 )
             )
@@ -170,7 +170,7 @@ def probe() -> list[LinkObservation]:
                 interface="eno12419",
                 carrier=True,
                 speed_mbps=1000,
-                ipv6=True,
+                sent=True,
                 neighbours=["00:1b:21:ff:ff:01"],
             )
         )
