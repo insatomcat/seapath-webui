@@ -233,15 +233,15 @@ configures the machine itself. The configuration plane goes out over SSH, even
 to the local node, so no host **configuration** is written from here. Exactly
 two host paths are mounted writable: the service's own state, and the
 `authorized_keys` of the `ansible` account, which is the trust material. Every
-other mount serves the runtime plane or a read only view.
+other mount serves a read only view.
 
-Fourteen bind mounts, in four groups:
+Thirteen bind mounts, in four groups:
 
 | Group | Mounts | Why |
 |---|---|---|
 | Service state and trust | `/etc/seapath/webui`, `/etc/seapath/inventory`, `/var/lib/seapath-webui`, `/home/ansible/.ssh`, `/etc/ssh` | The configuration plane, which is SSH and nothing else |
 | Hardware and identity | `/sys`, `/dev/disk`, `/etc/hostname`, `/etc/os-release`, `/etc/corosync`, `/usr/lib/tuned` | What the seed inventory and the node view are written from |
-| Runtime plane, M2 | libvirt socket, `/etc/ceph` | Starting, stopping and migrating VMs |
+| Ceph | `/etc/ceph` | Reading the images each guest has in the pool |
 | Authentication | `/etc` at `/run/host/etc` | PAM against the machine's own accounts |
 
 The file itself is [`seapath-webui.container`](../seapath-webui.container) at the

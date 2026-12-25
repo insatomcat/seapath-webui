@@ -8,7 +8,11 @@
 #
 # pam_unix only. There is no session and no password change here: the service
 # verifies a password and nothing else.
+#
+# Without `nullok`: under it, pam_unix takes any password at all for an account
+# that has none. `nullok_secure` limited that to a console once, and is read as
+# plain `nullok` by the PAM this image ships.
 
 auth       required   pam_faildelay.so delay=2000000
-auth       required   pam_unix.so nullok_secure
+auth       required   pam_unix.so
 account    required   pam_unix.so

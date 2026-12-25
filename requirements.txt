@@ -12,13 +12,12 @@ uvicorn[standard]==0.34.0
 # Renders the templates of a supplier's delivery in its sandbox, which 3.1.5
 # lets a template out of.
 jinja2==3.1.6
-python-multipart==0.0.20
 pydantic==2.10.5
 pydantic-settings==2.7.1
 
 # Self signed certificate generation at first boot, and the SSH key pairs the
 # trust is built on.
-cryptography==44.0.0
+cryptography==51.0.1
 
 # The inventory is YAML, and it is the product.
 pyyaml==6.0.2

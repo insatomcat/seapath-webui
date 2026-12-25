@@ -303,3 +303,42 @@ def test_reading_the_cluster_pool_costs_the_container_no_mount() -> None:
     # The request needs the host network namespace, which the quadlet already
     # uses so the service answers on the administration address.
     assert "Network=host" in _QUADLET
+
+
+def test_an_account_with_no_password_cannot_sign_in() -> None:
+    # Under `nullok`, and `nullok_secure` which today's PAM reads as the same
+    # word, pam_unix takes any password at all for an account that has none.
+    # Checked against the PAM of the base image: root with an empty field in
+    # /etc/shadow was an administrator for whoever typed one character.
+    stack = (_ROOT / "packaging/pam/seapath-webui").read_text()
+    rules = [line for line in stack.splitlines() if line and line[0] != "#"]
+
+    assert any("pam_unix.so" in rule for rule in rules)
+    assert not any("nullok" in rule for rule in rules)
+
+
+def test_the_container_is_not_handed_libvirt() -> None:
+    # Writing to that socket is being root on the hypervisor, and nothing here
+    # opens it: what libvirt says comes from its exporter, and what changes a
+    # guest is a run.
+    assert not any("libvirt" in source for source in _SOURCES)
+
+
+def test_nothing_in_the_container_can_gain_a_privilege() -> None:
+    assert "NoNewPrivileges=true" in _QUADLET.splitlines()
+
+
+def test_no_dependency_is_shipped_that_nothing_uses() -> None:
+    # It parses what a stranger sends before the login, and only a form
+    # endpoint needs it. There is none.
+    requirements = (_ROOT / "requirements.txt").read_text()
+
+    assert "multipart" not in requirements
+
+
+def test_the_cryptography_pin_is_past_its_known_flaws() -> None:
+    requirements = (_ROOT / "requirements.txt").read_text()
+    pinned = re.search(r"^cryptography==(\d+)\.", requirements, re.MULTILINE)
+
+    # PYSEC-2026-3552 is the last of them, fixed in 50.0.0.
+    assert pinned is not None and int(pinned.group(1)) >= 50

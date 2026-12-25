@@ -17,7 +17,7 @@
 
 [Unit]
 Description=SEAPATH management web UI and API
-After=network-online.target libvirtd.service
+After=network-online.target
 Wants=network-online.target
 
 [Container]
@@ -28,6 +28,9 @@ Wants=network-online.target
 Image=docker.io/insatomcat/seapath-webui:0.3.254
 ContainerName=seapath-webui
 Network=host
+# Nothing here gains a privilege by running a program: the service is root in
+# its container already, and what it changes on a machine goes through SSH.
+NoNewPrivileges=true
 
 # Service state: PKI, session secret, and from M1 the SSH keys, the run traces
 # and the artefact store, which holds the VM images and archives an inventory
@@ -86,8 +89,9 @@ Volume=/dev/disk:/dev/disk:ro
 # container from starting.
 Volume=/etc/corosync:/etc/corosync:ro
 
-# Runtime plane, from M2.
-Volume=/var/run/libvirt/libvirt-sock:/var/run/libvirt/libvirt-sock
+# The cluster's configuration and keyring, for the reading of the images each
+# guest has in the pool. Changing a guest is a run, over SSH, so the libvirt
+# socket has no place here: writing to it is being root on this machine.
 Volume=/etc/ceph:/etc/ceph:ro
 
 # PAM authentication against the local accounts, the Unix group that grants
