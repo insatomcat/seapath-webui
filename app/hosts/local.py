@@ -53,7 +53,9 @@ from app.hosts.reader import CommandRunner, SubprocessRunner
 logger = logging.getLogger(__name__)
 
 # Block devices that are never OSD candidates and only add noise to the view.
-_IGNORED_BLOCK_PREFIXES = ("loop", "ram", "zram", "sr", "dm-", "md")
+# A mapped RBD image is storage of the Ceph cluster, mounted here by a container
+# workload. Nothing in /sys says it is mounted, so it read as an available disk.
+_IGNORED_BLOCK_PREFIXES = ("loop", "ram", "zram", "sr", "dm-", "md", "rbd")
 
 _SECTOR_BYTES = 512
 

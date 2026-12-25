@@ -283,6 +283,17 @@ def test_a_machine_with_no_ptp_hardware_reads_as_empty(tmp_path: Path) -> None:
     assert LocalHostReader(root=tmp_path / "empty").ptp_clocks() == []
 
 
+def test_a_mapped_rbd_image_is_not_a_disk_of_this_machine(
+    host_tree: Path, reader: LocalHostReader
+) -> None:
+    """A Ceph image a container workload has mounted was listed as available,
+    beside the disks an OSD can be made of."""
+    (host_tree / "sys/block/rbd1").mkdir(parents=True)
+    (host_tree / "sys/block/rbd1/size").write_text("32768\n")
+
+    assert "rbd1" not in {device.name for device in reader.disks().devices}
+
+
 def test_disks_carry_the_by_path_name_and_their_claim_state(
     reader: LocalHostReader,
 ) -> None:

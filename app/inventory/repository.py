@@ -270,18 +270,36 @@ class InventoryRepository:
                 # Nothing committed yet, so the branch is a name and moving it
                 # loses nothing.
                 self._git("symbolic-ref", "HEAD", f"refs/heads/{DEFAULT_BRANCH}")
+            elif self._holds_its_own_commits(DEFAULT_BRANCH):
+                logger.warning(
+                    "This repository serves %s, and %s holds commits of its own, "
+                    "so neither was touched. A replication is sent to the branch "
+                    "this machine serves.",
+                    current,
+                    DEFAULT_BRANCH,
+                )
+                return
             else:
-                self._git("branch", "--move", DEFAULT_BRANCH)
+                # Forced over a `main` that is an ancestor of what is served,
+                # which an early push left beside it. Git moves the name and
+                # every commit it held is still in the history.
+                self._git("branch", "--move", "--force", DEFAULT_BRANCH)
         except RepositoryError as error:
             logger.warning(
-                "This repository serves %s rather than %s, and could not be "
-                "moved, so a replication would not reach its files: %s",
+                "This repository serves %s and could not be moved to %s: %s",
                 current,
                 DEFAULT_BRANCH,
                 error,
             )
             return
         logger.info("Moved the inventory repository from %s to main", current)
+
+    def _holds_its_own_commits(self, branch: str) -> bool:
+        """Whether a branch exists with commits the one served does not have."""
+        ref = f"refs/heads/{branch}"
+        if not self._git("for-each-ref", "--format=%(refname)", ref).strip():
+            return False
+        return bool(self._git("rev-list", "--max-count=1", ref, "^HEAD").strip())
 
     # Reading
 

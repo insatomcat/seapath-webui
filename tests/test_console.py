@@ -16,6 +16,7 @@ import shlex
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -747,3 +748,45 @@ def test_a_console_does_not_outlive_the_role_it_needs(
         closed = closed_within(socket)
 
     assert closed["code"] == 4403
+
+
+class _GoneBrowser:
+    """A browser that left between two frames: the next one sent fails."""
+
+    async def send_bytes(self, data: bytes) -> None:
+        raise WebSocketDisconnect(1006)
+
+    async def receive(self) -> dict[str, str]:
+        await asyncio.sleep(60)
+        return {}
+
+
+class _Talking:
+    """A terminal, or a display, that has something to show."""
+
+    async def read(self) -> bytes:
+        return b"output"
+
+
+async def _never() -> None:
+    await asyncio.sleep(60)
+
+
+@pytest.mark.parametrize("graphic", [False, True])
+def test_a_browser_that_goes_away_mid_frame_is_an_ordinary_ending(
+    graphic: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Closing the tab while output was coming logged "stream failed: " and
+    nothing after it, once per console."""
+    from app.api.v1 import console
+
+    browser = _GoneBrowser()
+    if graphic:
+        opened = SimpleNamespace(stream=_Talking(), guest="guest-windows")
+        ending = asyncio.run(console._relay(browser, opened, 900, _never()))
+    else:
+        ending = asyncio.run(console._pump(browser, _Talking(), 900, _never()))
+
+    assert ending.code == 1000
+    assert ending.reason == "the browser went away"
+    assert caplog.records == []

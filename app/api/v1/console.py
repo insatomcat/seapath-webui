@@ -40,7 +40,7 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request, WebSocket
+from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
 
 from app.console.adapter import ConsoleProcess
 from app.console.service import (
@@ -81,6 +81,9 @@ _SESSION_SECONDS = 1.0
 class _Ending:
     code: int
     reason: str
+
+
+_GONE = _Ending(_NORMAL, "the browser went away")
 
 
 def _service(connection: Request | WebSocket) -> ConsoleService:
@@ -181,9 +184,11 @@ async def console_stream(websocket: WebSocket) -> None:
             service.idle_timeout_seconds,
             _session_over(websocket, session, service.required_role),
         )
+    except WebSocketDisconnect:
+        ending = _GONE
     finally:
         await service.close(opened, session.username)
-    with contextlib.suppress(RuntimeError):
+    with contextlib.suppress(RuntimeError, WebSocketDisconnect):
         await websocket.close(code=ending.code, reason=ending.reason)
 
 
@@ -224,7 +229,7 @@ async def graphic_stream(websocket: WebSocket) -> None:
         )
     finally:
         await service.close_graphic(opened, session.username)
-    with contextlib.suppress(RuntimeError):
+    with contextlib.suppress(RuntimeError, WebSocketDisconnect):
         await websocket.close(code=ending.code, reason=_reason(ending.reason))
 
 
@@ -269,8 +274,10 @@ async def _relay(
     for task in done:
         try:
             ending = task.result()
+        except WebSocketDisconnect:
+            ending = _GONE
         except Exception as failure:  # pragma: no cover - defensive
-            logger.warning("Graphic console stream failed: %s", failure)
+            logger.warning("Graphic console stream failed: %r", failure)
             ending = _Ending(_FAILED, "the graphic console stream failed")
     return ending
 
@@ -311,7 +318,7 @@ async def _browser_to_display(
                 f"closed after {idle_timeout} seconds without a key or a click",
             )
         if message["type"] == "websocket.disconnect":
-            return _Ending(_NORMAL, "the browser went away")
+            return _GONE
         data = message.get("bytes")
         if not data:
             continue
@@ -378,8 +385,11 @@ async def _pump(
     for task in done:
         try:
             ending = task.result()
+        except WebSocketDisconnect:
+            # The tab was closed while output was on its way to it.
+            ending = _GONE
         except Exception as failure:  # pragma: no cover - defensive
-            logger.warning("Console stream failed: %s", failure)
+            logger.warning("Console stream failed: %r", failure)
             ending = _Ending(_FAILED, "the console stream failed")
     return ending
 
@@ -408,7 +418,7 @@ async def _to_terminal(
                 f"closed after {idle_timeout} seconds without a keystroke",
             )
         if message["type"] == "websocket.disconnect":
-            return _Ending(_NORMAL, "the browser went away")
+            return _GONE
 
         text = message.get("text")
         if text is None:
@@ -445,7 +455,7 @@ async def _refuse(
     message: str,
     explained: bool = True,
 ) -> None:
-    with contextlib.suppress(RuntimeError):
+    with contextlib.suppress(RuntimeError, WebSocketDisconnect):
         if explained:
             await websocket.send_json(
                 {"type": "error", "code": error_code, "message": message}

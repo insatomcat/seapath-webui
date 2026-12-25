@@ -384,9 +384,8 @@ class LogService:
                 )
             )
         except RemoteRefused as error:
-            # `journalctl --grep` behaves like grep: when no entry matches, it
-            # exits 1 and prints nothing. That is an answer, and an empty one.
-            if not (query.grep is not None and error.status == 1 and error.silent):
+            said = "" if error.silent else str(error)
+            if not journal.matched_nothing(query, error.status, said):
                 logger.debug("No journal from %s: %s", target.host, error)
                 return (
                     MachineAnswer(

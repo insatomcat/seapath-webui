@@ -523,6 +523,53 @@ def test_a_repository_left_on_master_is_moved_to_the_branch_a_push_lands_on(
     assert started.head() == before
 
 
+def test_an_older_main_does_not_hold_a_repository_on_master(tmp_path: Path) -> None:
+    """Three machines of a real cluster stayed on `master` for it.
+
+    An early push created `main` beside the `master` they serve, and `main`
+    never moved again. Everything it holds is in `master`, so taking its name
+    loses nothing.
+    """
+    repository = _repository_on(tmp_path / "node2", "master")
+    repository.commit(content="all: {}\n", message="inventory: one", author="alice")
+    _git(repository.path, "branch", "main")
+    repository.commit(
+        content="all:\n  vars: {}\n", message="inventory: two", author="alice"
+    )
+    before = repository.head()
+
+    repository.accept_replication()
+
+    assert _git(repository.path, "symbolic-ref", "HEAD") == "refs/heads/main"
+    assert repository.head() == before
+    assert "vars" in repository.read()
+
+
+def test_a_main_holding_its_own_commits_is_left_alone(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Those commits would be lost, and a replication works without the move:
+    it is sent to the branch the machine serves."""
+    repository = _repository_on(tmp_path / "node2", "master")
+    repository.commit(content="all: {}\n", message="inventory: one", author="alice")
+    _git(repository.path, "checkout", "--quiet", "-b", "main")
+    repository.commit(
+        content="all:\n  vars: {}\n", message="inventory: theirs", author="bob"
+    )
+    kept = repository.head()
+    _git(repository.path, "checkout", "--quiet", "master")
+
+    with caplog.at_level("INFO"):
+        repository.accept_replication()
+
+    assert _git(repository.path, "symbolic-ref", "HEAD") == "refs/heads/master"
+    assert _git(repository.path, "rev-parse", "main") == kept
+    lines = [record.getMessage() for record in caplog.records]
+    [line] = [line for line in lines if "refs/heads/master" in line]
+    assert "would not reach" not in line
+    assert "commits of its own" in line
+
+
 def test_a_machine_that_can_run_neither_git_nor_this_service_says_which(
     source: InventoryRepository, tmp_path: Path
 ) -> None:

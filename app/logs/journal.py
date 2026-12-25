@@ -254,6 +254,26 @@ def command(query: Query) -> str:
     return f"sudo -n /bin/sh -c {shlex.quote(inner)}"
 
 
+# What `journalctl` prints, and exits 1, on a machine none of whose units matches
+# the patterns it was given.
+_NO_SUCH_UNIT = "Failed to add filter for units: No data available"
+
+
+def matched_nothing(query: Query, status: int | None, said: str) -> bool:
+    """Whether a refusal is `journalctl` saying it found nothing.
+
+    An answer, and an empty one. With `--grep` it behaves like grep: when no
+    entry matches it exits 1 and prints nothing. With units, a machine running
+    none of them says so, which is the ordinary state of a hypervisor outside
+    the Ceph cluster asked for its storage.
+    """
+    if status != 1:
+        return False
+    if query.grep is not None and not said:
+        return True
+    return bool(query.units) and said == _NO_SUCH_UNIT
+
+
 def _stamp(moment: datetime) -> str:
     """A bound `journalctl` reads the same way on every machine.
 

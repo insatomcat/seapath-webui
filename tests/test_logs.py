@@ -572,6 +572,33 @@ def test_an_exit_of_1_that_says_why_is_a_failure_even_with_a_pattern(
     ]
 
 
+def test_a_machine_running_none_of_the_units_is_an_empty_answer(
+    client: TestClient,
+) -> None:
+    """`journalctl` exits 1 when no unit of the machine matches the patterns.
+
+    A hypervisor outside the Ceph cluster was reported as a machine that did
+    not answer, each time the storage scope was read.
+    """
+    none = RemoteRefused(
+        "Failed to add filter for units: No data available", status=1, silent=False
+    )
+    answers = Answers(
+        {
+            "192.168.200.125": none,
+            "192.168.200.126": entry(stamp=NOW, message="osd.1 started"),
+            "192.168.200.127": entry(stamp=NOW, message="osd.2 started"),
+        }
+    )
+    build(client, answers)
+
+    body = client.get("/api/v1/logs", params={"scope": "storage"}).json()
+
+    assert all(row["answered"] for row in body["machines"])
+    assert body["warnings"] == []
+    assert len(body["entries"]) == 2
+
+
 def test_the_machines_are_asked_with_the_shorter_connect_timeout(
     client: TestClient,
 ) -> None:
