@@ -240,7 +240,7 @@ carries git at all, and the file the peer's own service reads afterwards.
 | 9b | A node with no `git` on its host, a Yocto observer typically, is replicated to through its own `seapath-webui` container, and `git -C /etc/seapath/inventory log` inside that container carries the commits | The fallback exists for a machine only a real deployment has. node3 answered "exec: git: not found" with the service running | Pending |
 | 9c | With that node's `seapath-webui` stopped, the same replication names it and says to start the service, rather than carrying the shell's own words | A message naming no machine and no fix is what this replaced | Pending |
 | 10 | Nothing else changed on any peer: `seapath_setup_main.yaml` from a conventional control machine still reports no change after a replication | **The acceptance criterion.** The push writes the inventory repository and nothing else | Pending |
-| 11 | On a node whose repository predates this version, `git -C /etc/seapath/inventory symbolic-ref HEAD` says `refs/heads/main` after a restart, and `git log` still has its commits | The repair only matters on a repository nobody made here. Failed on ccv-admin, which sat on `master` and took a push into a branch it did not serve | Failed on the `ccv` cluster on 2026-12-25, 0.3.265, on three machines: a `main` left by an early push kept the name, and they stayed on `master`. Corrected since, and to be read again on the version that carries it |
+| 11 | On a node whose repository predates this version, `git -C /etc/seapath/inventory symbolic-ref HEAD` says `refs/heads/main` after a restart, and `git log` still has its commits | The repair only matters on a repository nobody made here. Failed on ccv-admin, which sat on `master` and took a push into a branch it did not serve | Passed on the `ccv` cluster on 2026-12-25, 0.3.267: the three machines still on `master` moved to `main` as the service started, and the four hold the same 1262 commits. 0.3.265 had failed, on a `main` left by an early push |
 | 12 | A machine that still serves another branch is reported as such rather than as updated, and its files are checked to be unchanged | The failure that shipped once: the page said up to date while three inventories were empty | Pending |
 | 13 | A file placed by hand on a peer, where the inventory carries one of the same name, stops an ordinary push with the file named and is still there afterwards | Git refuses even when the two are byte for byte identical | Pending |
 | 14 | With **Force** ticked, that same peer is overwritten: the file matches this node's, its branch is this node's commit, and the journal carries one `inventory.replicated.forced` line naming the machines | The case ccv-admin hit, where an uncommitted `inventories/` stopped every replication. It runs through hooks the peer installed at its own start | Pending |
@@ -248,8 +248,8 @@ carries git at all, and the file the peer's own service reads afterwards.
 
 ### Result
 
-Checks 1 and 3 passed on the `ccv` cluster on 2026-12-25, and 11 failed. The
-rest needs the trust of [cluster-join.md](cluster-join.md), which
+Checks 1, 3 and 11 passed on the `ccv` cluster on 2026-12-25. The rest
+needs the trust of [cluster-join.md](cluster-join.md), which
 in the interim means the site key uploaded on the node that replicates.
 
 ## Cluster
@@ -366,7 +366,7 @@ a machine quietly missing files.
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
 | 1 | On a converged machine, `curl localhost:9100/metrics \| grep node_systemd_unit_state` returns one series per state for the site's quadlet units | The collector has to be enabled and its unit filter has to include those units. Everything on the page rests on this | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
-| 2 | A quadlet the inventory uploads shows `active` on the machines where `systemctl is-active <unit>` says active, and the same start time | The parser against a real collector, unit by unit | State passed on the `ccv` cluster on 2026-12-25, 0.3.265. The start time is empty: `node_exporter` publishes it only with `--collector.systemd.enable-start-time-metrics`, which `deploy_prometheus_exporters` has to set |
+| 2 | A quadlet the inventory uploads shows `active` on the machines where `systemctl is-active <unit>` says active, and the same start time | The parser against a real collector, unit by unit | Passed on the `ccv` cluster on 2026-12-25: the state on 0.3.265, and on 0.3.267 the start time of the fourteen active workloads, to the second. It needs `--collector.systemd.enable-start-time-metrics` on `node_exporter`, which `deploy_prometheus_exporters` sets since that day |
 | 3 | A machine whose `node_exporter` runs without the systemd collector is named as such, and the rest of the page still renders | Only a real exporter proves the difference between "no collector" and "no answer" | Pending |
 | 4 | A container declared in the inventory and never converged shows "no unit yet" rather than stopped | The machine has never received the file, and calling it stopped would call it deployed | Pending |
 | 5 | On a cluster, a quadlet handed to Pacemaker shows one row, its resource, and the node the cluster placed it on, matching `crm_mon` | The resource is matched on the unit rather than on the resource id | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
@@ -385,9 +385,9 @@ a machine quietly missing files.
 
 ### Result
 
-Checks 6, 7, 8 and 14 passed on a laptop on 2026-12-25. Checks 1 and
-5 passed on the `ccv` cluster the same day, and 2 for its state. Checks 3 and
-4 need a machine running the collection that ships
+Checks 6, 7, 8 and 14 passed on a laptop on 2026-12-25. Checks 1, 2 and
+5 passed on the `ccv` cluster the same day. Checks 3 and 4
+need a machine running the collection that ships
 `deploy_prometheus_exporters` with the systemd collector on; 5, 10 and 11 need
 a Pacemaker cluster; 6 to 8 need a site inventory that keeps its upload list on
 a group, which the reference file `tests/golden/adopted-cluster.yaml` came
@@ -554,13 +554,13 @@ answering over the administration network, and one of them switched off.
 | 5 | `git log` on the inventory repository after an hour of use shows exactly the commits the operator made, and `git fsck` is clean | The commit hash is read out of `.git` now rather than by running git, and a repository on a real node has been gc'd, pushed to and pulled from | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, over 1259 commits |
 | 6 | An inventory whose branch git has packed, and one left on a detached HEAD by hand, both still show their commit on every panel | `git gc` on a repository with real history, and an operator working in it on the node | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes: after `git gc` and `git pack-refs --all`, then on a detached HEAD, the eight readings that carry a commit all named the right one |
 | 7 | Uploading a file the inventory names clears the warning that it is missing, on the next reading of the Inventory page | The scan is the part of a reading that is deliberately not kept, and this is what it is not kept for | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes |
-| 8 | `top` during a minute of navigation shows this service staying inside its `CPUQuota` on the housekeeping CPUs, with the real time guests untouched | The whole point of the change, measurable only where the guests are real | Failed on the `ccv` cluster on 2026-12-25, 0.3.265: inside its quota, and stopped by it in two periods out of three. Corrected since ([D85](decisions.md#d85)), and to be measured again |
-| 9 | With the Usage page open and an operator going from page to page, `nr_throttled` of the unit's `cpu.stat` stays under one period in ten, and the readings of the recorder are five seconds apart | The cost on the CPUs of a real hypervisor, where the readings had drifted to 6.4 seconds | Pending |
+| 8 | `top` during a minute of navigation shows this service staying inside its `CPUQuota` on the housekeeping CPUs, with the real time guests untouched | The whole point of the change, measurable only where the guests are real | Passed on the `ccv` cluster on 2026-12-25, 0.3.267: an eighth of a CPU on average over 75 seconds, on the housekeeping CPUs. 0.3.265 was stopped by its quota in two periods out of three ([D85](decisions.md#d85)) |
+| 9 | With the Usage page open and an operator going from page to page, `nr_throttled` of the unit's `cpu.stat` stays under one period in ten, and the readings of the recorder are five seconds apart | The cost on the CPUs of a real hypervisor, where the readings had drifted to 6.4 seconds | Passed on the `ccv` cluster on 2026-12-25, 0.3.267: 23 periods out of 317, and readings 5.2 seconds apart |
 
 ### Result
 
-Checks 6 and 7 passed on a laptop on 2026-12-25. Check 5 passed
-on the `ccv` cluster the same day, and 8 failed. The others need machines.
+Checks 6 and 7 passed on a laptop on 2026-12-25. Checks 5, 8 and 9 passed
+on the `ccv` cluster the same day. The others need machines.
 
 ## Moving between the tabs
 
