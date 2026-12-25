@@ -16,12 +16,18 @@ byte for byte. The module is deliberately small and deliberately paranoid.
 from __future__ import annotations
 
 import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 # Every line this service owns ends with a comment starting with this prefix.
 # It is how our lines are told apart from the site key in a file we share.
 COMMENT_PREFIX = "seapath-webui:"
+
+# A launch and a reading over SSH both repair the trust, each from its own
+# thread. Two of them at once would share the temporary file below, and one
+# could put the other's half written copy in place, without the site key.
+_writer = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -81,6 +87,11 @@ def install(path: Path, key: AuthorizedKey) -> bool:
     An unchanged file is not rewritten at all, so the mtime of a file the site
     may be watching does not move for nothing.
     """
+    with _writer:
+        return _install(path, key)
+
+
+def _install(path: Path, key: AuthorizedKey) -> bool:
     lines = _read(path)
     kept: list[str] = []
     for line in lines:
@@ -108,12 +119,13 @@ def install(path: Path, key: AuthorizedKey) -> bool:
 
 def remove(path: Path, comment: str) -> bool:
     """Drop our line, identified by its comment. Returns whether it was there."""
-    lines = _read(path)
-    updated = [line for line in lines if _comment_of(line) != comment]
-    if updated == lines:
-        return False
-    _write(path, updated)
-    return True
+    with _writer:
+        lines = _read(path)
+        updated = [line for line in lines if _comment_of(line) != comment]
+        if updated == lines:
+            return False
+        _write(path, updated)
+        return True
 
 
 def installed(path: Path) -> list[str]:
