@@ -19,6 +19,11 @@ Dates are the date of the release commit. The milestones these versions belong
 to are described in [README.md](README.md), and what remains to be checked on
 real hardware is in [docs/validation.md](docs/validation.md).
 
+## 0.3.266 - 2026-12-25
+
+- fix: a list keeps the entries a change leaves alone
+- docs: record the checks a laptop can answer
+
 ## 0.3.265 - 2026-12-25
 
 - fix: compare a save with the files it writes
