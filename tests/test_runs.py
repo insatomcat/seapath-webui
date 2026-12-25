@@ -14,6 +14,7 @@ import configparser
 import gzip
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -25,7 +26,7 @@ from app.core.errors import ApiError
 from app.hosts.fake import FakeHostReader
 from app.inventory.repository import InventoryRepository
 from app.inventory.service import InventoryService
-from app.runs import catalogue, fake
+from app.runs import catalogue, fake, staging
 from app.runs.adapter import RunRequest, build_command, prepare, runner_arguments
 from app.runs.models import RunProgress, RunRecord, RunState
 from app.runs.progress import apply_event, summarise
@@ -616,6 +617,44 @@ def test_the_inventory_used_is_frozen_with_the_run(
 
     # The repository can move on without making the trace a lie.
     assert "seapath-machine" in store.inventory_of(record.id)
+
+
+def test_a_run_names_the_commit_of_the_tree_it_was_given(
+    store, inventory, trust, tmp_path, monkeypatch
+) -> None:
+    stage = staging.stage
+    writers: list[threading.Thread] = []
+
+    def overtaken(*args, **kwargs):
+        # Somebody saves a file after the launch read the inventory and before
+        # it copied the folder. Half a second is ample for a commit, and is all
+        # that one waiting for the launch is given.
+        writer = threading.Thread(
+            target=inventory.save_file, args=("files/later.conf", b"later\n", "bob")
+        )
+        writers.append(writer)
+        writer.start()
+        writer.join(0.5)
+        return stage(*args, **kwargs)
+
+    monkeypatch.setattr(staging, "stage", overtaken)
+    service = build(store, inventory, trust, fake.FakeRunAdapter(), tmp_path)
+
+    record = service.launch("seapath_setup_main", "alice")
+    wait_for(service, record.id)
+    writers[0].join(5)
+
+    held = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", record.inventory_commit],
+        cwd=inventory.folder,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.split()
+    given = [file.path for file in record.files if file.source == "inventory"]
+    assert given == held
+    # The save waited for the launch, and was not lost to it.
+    assert inventory.read_file("files/later.conf") == b"later\n"
 
 
 def test_a_failing_host_fails_the_run(store, inventory, trust, tmp_path) -> None:

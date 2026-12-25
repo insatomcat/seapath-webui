@@ -23,7 +23,7 @@ from app.core.logging import audit_event
 from app.hosts.local import parse_cpu_list
 from app.inventory import quadlets
 from app.inventory.model import Inventory, Mode
-from app.inventory.service import InventoryService, InventoryState
+from app.inventory.service import InventoryService, InventoryState, one_write
 from app.runs import (
     actions,
     catalogue,
@@ -747,6 +747,7 @@ class RunService:
         state = self._inventory.state()
         return state.inventory.mode if state.inventory else Mode.STANDALONE
 
+    @one_write()
     def _launch(
         self,
         entry: PlaybookEntry,
@@ -760,6 +761,13 @@ class RunService:
         writable: tuple[str, ...] = (),
         queue: bool = False,
     ) -> RunRecord:
+        """Check a run, stage it, and start it or queue it.
+
+        A writer's turn although it writes nothing to the inventory: what is
+        checked, the commit the record names and the tree the run is given are
+        three readings, and a commit landing between them would leave a record
+        naming a tree the run never played.
+        """
         # The scope first: it decides which machines the preconditions are
         # about, and a scope naming a group the file does not declare is
         # refused before anything is locked or written.
