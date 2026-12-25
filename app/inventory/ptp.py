@@ -110,6 +110,7 @@ class GroupChoice(BaseModel):
 
 
 class PtpSurvey(BaseModel):
+    commit: str | None = None
     machines: list[MachinePtp] = Field(default_factory=list)
     groups: list[GroupChoice] = Field(default_factory=list)
 

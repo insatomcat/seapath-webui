@@ -399,6 +399,16 @@ class InventoryService:
     def raw(self) -> str:
         return self._repository.read()
 
+    def versioned(self) -> tuple[str, str | None]:
+        """The file, and the commit a save made from it has to name.
+
+        The commit is read first, for the reason `state` gives, and there is
+        none for an inventory that holds nothing yet, as there.
+        """
+        commit = self._repository.head()
+        document = self._repository.read()
+        return document, commit if document.strip() else None
+
     def raw_at(self, commit: str) -> str:
         """The inventory file as a commit holds it, the one a run was given."""
         return self._repository.read_at(commit)

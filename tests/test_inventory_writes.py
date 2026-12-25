@@ -378,6 +378,55 @@ def test_a_removed_file_git_never_held_does_not_stop_the_commit(
     assert not (repository.path / "left.conf").exists()
 
 
+@pytest.mark.parametrize(
+    ("path", "commit_of"),
+    [
+        (
+            "/api/v1/inventory/raw",
+            lambda answer: answer.headers.get("X-Inventory-Commit"),
+        ),
+        ("/api/v1/inventory/ptp", lambda answer: answer.json()["commit"]),
+        ("/api/v1/containers", lambda answer: answer.json()["inventory_commit"]),
+    ],
+)
+def test_a_reading_to_save_against_names_a_commit_no_newer_than_itself(
+    signed_in: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    commit_of: Callable[[Any], str | None],
+) -> None:
+    _import(signed_in, WORKLOADS)
+    imported = signed_in.get("/api/v1/inventory").json()["commit"]
+    assert commit_of(signed_in.get(path)) == imported
+    repository = signed_in.app.state.inventory_service._repository
+    read = repository.read
+
+    def read_then_overtaken() -> str:
+        text = read()
+        monkeypatch.setattr(repository, "read", read)
+        repository.commit(content=text + "# bob\n", message="overtakes", author="bob")
+        return text
+
+    monkeypatch.setattr(repository, "read", read_then_overtaken)
+
+    # The answer is the text from before bob's commit, so a save made from it
+    # has to be refused rather than written over what bob did.
+    assert commit_of(signed_in.get(path)) == imported
+    assert signed_in.get("/api/v1/inventory").json()["commit"] != imported
+
+
+def test_an_inventory_nobody_committed_names_no_commit(
+    signed_in: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository = signed_in.app.state.inventory_service._repository
+    monkeypatch.setattr(repository, "head", lambda: None)
+
+    answer = signed_in.get("/api/v1/inventory/raw")
+
+    assert answer.status_code == 200
+    assert "X-Inventory-Commit" not in answer.headers
+
+
 # A write that fails
 
 

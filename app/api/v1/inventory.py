@@ -127,7 +127,18 @@ def inventory(request: Request, user: User = viewer) -> InventoryState:
 
 @router.get("/raw")
 def raw(request: Request, user: User = viewer) -> Response:
-    return Response(content=_service(request).raw(), media_type="text/yaml")
+    """The file itself, and in `X-Inventory-Commit` the commit it was read at.
+
+    That commit is the `If-Match` of a save made from this text. Asked for in
+    a second request, it could be newer than the text, and the save would then
+    be accepted over a change its author never saw.
+    """
+    document, commit = _service(request).versioned()
+    return Response(
+        content=document,
+        media_type="text/yaml",
+        headers={"X-Inventory-Commit": commit} if commit else None,
+    )
 
 
 @router.get("/discovery")
@@ -402,8 +413,15 @@ def replace_raw(
 
 @router.get("/ptp")
 def ptp(request: Request, user: User = viewer) -> PtpSurvey:
-    """What each machine receives for PTP, and the groups a setup can go on."""
-    return ptp_survey(_service(request).raw())
+    """What each machine receives for PTP, and the groups a setup can go on.
+
+    `commit` is the one this was read at, and the `If-Match` of the setup an
+    operator writes from it.
+    """
+    document, commit = _service(request).versioned()
+    survey = ptp_survey(document)
+    survey.commit = commit
+    return survey
 
 
 def _ptp_plan(request: Request, setup: PtpSetup) -> PtpPlan:

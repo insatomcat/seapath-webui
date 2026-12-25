@@ -342,10 +342,27 @@
 
   // The editor
 
-  // `pending` is the text, already being fetched. The inventory file is the one
-  // this page opens by itself on every visit, and its URL is fixed, so the
-  // request leaves with the folder's rather than waiting for it to land: that was
-  // a second round trip to the node before the editor had anything in it.
+  // The text, and the commit it was read at, out of one answer. A refusal is
+  // thrown: its body would otherwise open as the inventory, ready to be saved.
+  async function readInventory() {
+    const response = await fetch("api/v1/inventory/raw", {
+      credentials: "same-origin",
+    });
+    if (!response.ok) {
+      throw new Error(
+        "The inventory could not be read (HTTP " + response.status + ")."
+      );
+    }
+    return {
+      text: await response.text(),
+      commit: response.headers.get("X-Inventory-Commit"),
+    };
+  }
+
+  // `pending` is that answer, already being fetched. The inventory file is the
+  // one this page opens by itself on every visit, and its URL is fixed, so the
+  // request leaves with the folder's rather than waiting for it to land: that
+  // was a second round trip to the node before the editor had anything in it.
   async function open(entry, pending) {
     const store = entry.store === "missing" ? "files" : entry.store;
     const key = keyOf(store, entry.path);
@@ -355,27 +372,29 @@
     stopAsking();
 
     if (!state.buffers.has(key)) {
-      let text = "";
+      const read = { text: "", commit: null };
       if (entry.store === "inventory") {
-        text = await (pending ||
-          fetch("api/v1/inventory/raw", {
-            credentials: "same-origin",
-          }).then((response) => response.text()));
+        try {
+          Object.assign(read, await (pending || readInventory()));
+        } catch (failure) {
+          showError("editor-error", failure.message);
+          return;
+        }
       } else if (entry.store !== "missing" && entry.editable) {
-        text = await fetch("api/v1" + route(store, entry.path), {
+        read.text = await fetch("api/v1" + route(store, entry.path), {
           credentials: "same-origin",
         }).then((response) => response.text());
       }
       state.buffers.set(key, {
         store,
         path: entry.path,
-        text,
-        saved: text,
+        text: read.text,
+        saved: read.text,
         // The version this buffer was read at, which is what a save has to
         // name. The folder's head moves under an editor open on it, as soon as
         // any other file here is written, and echoing that would turn the
         // check into a formality.
-        commit: state.commit,
+        commit: read.commit,
         // A missing file is a file to write: the buffer is new, and saving it
         // creates it where the inventory already says it is.
         isNew: entry.store === "missing" || Boolean(entry.isNew),
@@ -454,8 +473,8 @@
       : buffer.isNew
         ? "not stored yet"
         : buffer.store === "inventory"
-          ? state.commit
-            ? "at " + state.commit.slice(0, 12)
+          ? buffer.commit
+            ? "at " + buffer.commit.slice(0, 12)
             : "never written"
           : entry && entry.size !== undefined
             ? humanSize(entry.size) +
@@ -764,8 +783,10 @@
           : await API.upload(route("files", buffer.path), buffer.text);
       buffer.saved = buffer.text;
       buffer.isNew = false;
+      // The commit this save made. The folder read again below may already be at
+      // somebody else's, whose change this text does not hold.
+      buffer.commit = committed.commit || buffer.commit;
       await refresh();
-      buffer.commit = state.commit;
       // The buffer's entry is stale once the file is written: its size and its
       // date are the ones from before the save.
       const entry = state.entries.find(
@@ -1503,9 +1524,7 @@
     }
     // The file this page opens by itself, asked for now so the editor is not a
     // round trip behind the folder.
-    const text = fetch("api/v1/inventory/raw", { credentials: "same-origin" })
-      .then((response) => response.text())
-      .catch(() => null);
+    const reading = readInventory().catch(() => null);
     await paintKept();
     await refresh();
     // Alongside the folder rather than before it: the vocabulary is what the
@@ -1515,8 +1534,7 @@
     // visit, and it is the one file on this page that is always there.
     const inventory = state.entries.find((entry) => entry.store === "inventory");
     if (inventory) {
-      const fetched = await text;
-      await open(inventory, fetched === null ? undefined : Promise.resolve(fetched));
+      await open(inventory, await reading);
     }
   }
 

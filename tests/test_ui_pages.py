@@ -465,6 +465,26 @@ def test_the_inventory_file_is_saved_against_the_commit_it_was_read_at(
     # Two operators editing the same file from two browsers is the ordinary
     # case, and refusing the second save beats merging it silently.
     assert '"If-Match"' in script
+    # The commit comes with the text, in one answer. Asked for apart, a commit
+    # landing between the two answers would pair the old text with the new
+    # commit, and the save would be accepted over a change nobody here saw.
+    assert 'response.headers.get("X-Inventory-Commit")' in script
+    assert "commit: read.commit" in script
+    # And a save leaves the buffer at the commit it made. The folder read again
+    # after it may already be at somebody else's.
+    saving = script.split("async function save()")[1].split("function saveInventory")[0]
+    assert "buffer.commit = committed.commit || buffer.commit" in saving
+    assert "state.commit" not in saving
+
+
+def test_the_ptp_wizard_saves_against_the_commit_its_survey_was_read_at(
+    signed_in: TestClient,
+) -> None:
+    script = signed_in.get("/static/ptp.js").text
+    reading = script.split("async function refresh()")[1].split("function paint")[0]
+
+    assert "state.commit = survey.commit" in reading
+    assert 'API.get("/inventory")' not in reading
 
 
 def test_the_deployment_page_carries_the_credentials_and_the_button(
@@ -2278,9 +2298,7 @@ def test_a_page_asks_for_everything_it_needs_at_once(
     # And the file it opens by itself is fetched beside the folder rather than
     # after it, which was a second round trip before the editor held anything.
     opening = inventory.split("async function start()")[1]
-    assert opening.index('fetch("api/v1/inventory/raw"') < opening.index(
-        "await refresh()"
-    )
+    assert opening.index("readInventory()") < opening.index("await refresh()")
 
 
 def test_the_top_bar_costs_a_page_nothing_before_its_own_reading(

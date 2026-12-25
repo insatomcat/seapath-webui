@@ -117,7 +117,7 @@ The heart of the API. See [inventory.md](inventory.md).
 | Method | Path | Description |
 |---|---|---|
 | GET | `/inventory` | Current inventory, with its commit hash, whether this copy is stale, and whether it can be written |
-| GET | `/inventory/raw` | The YAML itself, for the operator who wants to read or export it |
+| GET | `/inventory/raw` | The YAML itself, for the operator who wants to read or export it. `X-Inventory-Commit` is the commit it was read at, to send back as the `If-Match` of a save, and is absent while there is none |
 | PUT | `/inventory` | Replace the inventory, `If-Match` on the commit hash, validated then committed |
 | PATCH | `/inventory/hosts/{name}` | Change one host's variables, for a client that has values rather than a file |
 | POST | `/inventory/validate` | Validate a candidate without committing, returns the failing rules |
@@ -203,9 +203,9 @@ two variables, so a group carries them while each machine names its own port.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/inventory/ptp` | What each machine receives now (`interface`, `vlan`, where each is written, whether the VLAN device is declared) and the groups a setup can be written on: those holding machines and no guest |
+| GET | `/inventory/ptp` | What each machine receives now (`interface`, `vlan`, where each is written, whether the VLAN device is declared) and the groups a setup can be written on: those holding machines and no guest. `commit` is the one this was read at |
 | POST | `/inventory/ptp/preview` | The diff a setup would commit, committing nothing. Viewers may ask |
-| POST | `/inventory/ptp` | Write the setup as one commit, `If-Match` against the head the wizard read |
+| POST | `/inventory/ptp` | Write the setup as one commit, `If-Match` on the `commit` of the survey the wizard read |
 
 The body is `{"group": "hypervisors" | null, "interfaces": {"node1": "eno12419", ...}, "vlan": 800 | null}`. With a group, `interfaces` names every machine it holds; the VLAN and the entries are written on it, and the port too when it is the same everywhere, the machines' own overrides removed. Without one, everything is written on each machine. Ansible replaces a dictionary rather than merging it, so the entries are added to the very `custom_network` and `custom_netdev` each machine receives, beside the site's own; a machine receiving one from its own entry or from a group applied later gets them there. A setup that would need to write where machines left out of it read, or under a group value that overrides the chosen one, is refused with `409 ptp_refused` naming both. Running it again replaces the entries a previous setup wrote, and an untagged setup removes them. The write then goes through the fidelity check of every write here (`409 refused_write`).
 

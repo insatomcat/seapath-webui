@@ -430,12 +430,9 @@ const PtpWizard = (function () {
   });
 
   async function refresh() {
-    const [survey, inventory] = await Promise.all([
-      API.get("/inventory/ptp"),
-      API.get("/inventory"),
-    ]);
+    const survey = await API.get("/inventory/ptp");
     state.survey = survey;
-    state.commit = inventory.commit;
+    state.commit = survey.commit;
     paint(survey);
     return survey;
   }

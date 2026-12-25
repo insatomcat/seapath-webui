@@ -332,8 +332,10 @@ class ContainerService:
         self._distribution = distribution or (lambda: None)
 
     def containers(self) -> ContainersView:
-        document = self._inventory.raw()
+        # The state first: the page saves against the commit it carries, which
+        # must never be newer than the text the rows are read from.
         state = self._inventory.state()
+        document = self._inventory.raw()
         if not document.strip() or state.inventory is None:
             return ContainersView(note=_NO_INVENTORY, inventory_commit=state.commit)
 
