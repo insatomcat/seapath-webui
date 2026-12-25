@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 
 from app.core.errors import ApiError
 from app.core.settings import Settings
+from tests.fakes import readings
 from tests.test_backup import CONFIGURED, LISTING, _wait
 from tests.test_container_removal import _remove, _settle, _store, _workloads
 from tests.test_containers import WORKLOADS, _import
@@ -135,7 +136,7 @@ def test_a_workload_comes_back_whole_from_its_backup(
     assert record["inventory_commit"] == head["hash"]
 
     # The metadata of the date the restore goes back to, on the backup server.
-    asked = remote_runner.requests[-1].command
+    asked = readings(remote_runner)[-1].command
     assert "/srv/seapath-backups/202603110733/containers/nginxquadlet/" in asked
     assert "202603110836.json" in asked
 
@@ -243,7 +244,7 @@ def test_a_declared_workload_is_only_restored(
     plays = _plays(settings, response.json()["run_id"])
     assert len(plays) == 1
     assert "any_errors_fatal" not in plays[0]
-    assert not any("cat " in request.command for request in remote_runner.requests)
+    assert not any("cat " in request.command for request in readings(remote_runner))
 
 
 def test_a_file_the_folder_holds_otherwise_is_refused(

@@ -75,10 +75,9 @@ to be erased.
       <button type="button" id="act-list" class="secondary">Show the backups</button>
     </div>
     <p class="help" id="acts-help" hidden>
-      A backup holds this node's run lock for as long as it takes, so no
-      convergence starts from here while one is going. Do not start one from
-      another node either. The guests and the container workloads keep running
-      throughout.
+      A backup holds the run lock for as long as it takes, so a convergence
+      launched meanwhile, from this node or another, waits for it to end. The
+      guests and the container workloads keep running throughout.
     </p>
   </section>
 

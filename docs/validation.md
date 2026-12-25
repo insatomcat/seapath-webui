@@ -844,3 +844,23 @@ workload running. See [D78](decisions.md#d78).
 ### Result
 
 Pending an image carrying this version, and a collection carrying the growth.
+
+## One run at a time from any node
+
+A node reads the run lock of the other machines of its inventory before it
+starts a run. The tests play two services against each other through a real
+shell; the network, `sshd` and the machines' own units are what they leave out.
+See [D84](decisions.md#d84).
+
+### Checklist
+
+| # | Check | Why it cannot be tested against a fake | Result |
+|---|---|---|---|
+| 1 | With a convergence going from one node, a launch from another is `queued`, names the first machine and its run, and starts by itself within some fifteen seconds of its end | Two real services, over the trust of a real cluster | Pending |
+| 2 | Deleting a guest from the second node meanwhile is refused, names the machine, and the guest is still declared | The same, on a gesture that commits first | Pending |
+| 3 | With a member powered off, a launch starts within some ten seconds and its record names that member | A machine that really does not answer | Pending |
+| 4 | With `seapath-webui` stopped on a member while a run is going from it, a launch from another node starts | The state `systemctl` reports for the real unit | Pending |
+
+### Result
+
+Pending an image carrying this version.

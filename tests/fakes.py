@@ -13,8 +13,10 @@ from pathlib import Path
 
 from app.core.auth import Role
 from app.hosts.reader import CommandResult
+from app.hosts.remote import FakeRemoteRunner, RemoteRequest
 from app.runs import backup, catalogue
 from app.runs.adapter import RunRequest
+from app.runs.elsewhere import UNIT
 from app.runs.fake import FakeRunAdapter
 
 
@@ -242,3 +244,8 @@ def asked(adapter: FakeRunAdapter, run_id: str, timeout: float = 5.0) -> RunRequ
                 return request
         time.sleep(0.01)
     raise AssertionError(f"Run {run_id} never reached the adapter")
+
+
+def readings(remote: FakeRemoteRunner) -> list[RemoteRequest]:
+    """What was read over SSH, besides the run lock every launch asks about."""
+    return [item for item in remote.requests if UNIT not in item.command]

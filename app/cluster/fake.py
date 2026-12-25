@@ -767,10 +767,12 @@ def du_document(command: str = "") -> str:
 
 
 def rbd_answers() -> dict:
-    """The `rbd` readings a member answers, for a `FakeRemoteRunner`, and the
-    container workloads its `get_containers.py` names."""
+    """The `rbd` readings a member answers, for a `FakeRemoteRunner`, the
+    container workloads its `get_containers.py` names, and its run lock, which
+    nothing holds."""
     return {
         "rbd -p rbd ls": image_list,
         "rbd -p rbd du": du_document,
         "get_containers.py": "nginxquadlet\n",
+        "is-active seapath-webui": "seapath-webui-lock free\n",
     }

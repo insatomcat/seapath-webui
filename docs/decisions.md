@@ -6411,3 +6411,60 @@ carrying no traffic of a guest, until a convergence configures it or the
 machine reboots. Reading the cabling some other way was weighed: LLDP needs
 the links up as well and a daemon on every machine, and asking the operator is
 what the wizard does when the probe is skipped.
+
+<a id="d84"></a>
+## D84 - Settled: a run starts once no other machine of the inventory has one going
+
+One run at a time was the rule of a node. Its lock is a file under
+`/var/lib/seapath-webui/runs`, every node of a cluster serves the same pages,
+and two operators on two nodes could converge the same machines at once.
+
+**A node takes its own lock, then reads the others'.** The order is what makes
+it hold. Of two nodes launching at the same moment, the last to take its lock
+finds the other's. At worst each finds the other's and both step back, give
+their lock back, and ask again after a delay drawn at random, so one of them
+goes first. A run that waits holds no lock. It asks the machine that held it
+back before it takes its own again, so two waiting nodes do not hold each
+other.
+
+**It is a reading, over SSH.** One command per machine, through
+`app/hosts/remote.py` like the others ([D54](#d54)): whether
+`seapath-webui.service` is up there, and what its lock names. Nothing is
+written on the other machine. A lock in Pacemaker's attributes or in a RADOS
+object was weighed, and refused because both are absent before the cluster is
+formed and unavailable when it is broken, which is when a convergence is what
+repairs it.
+
+**The lock of a service that is down is ignored.** A run does not survive the
+service that plays it, and the service clears its lock at its next start. One
+that is being stopped still counts, since its run may be ending. A collection
+being installed on another node holds back that node only, since each plays its
+own collection.
+
+**A machine that does not answer does not hold a run back.** Refusing would
+make a dead member impossible to take out of the cluster from the ones that are
+left. The run starts, its `warnings` name the machine and what `ssh` said, and
+so does its line in the audit log. The connection is given five seconds and the
+whole reading eight.
+
+**One run for the whole inventory, whatever its scope.** Two runs aimed at
+different machines wait for each other as they did on one node. Much of the
+catalogue acts on Pacemaker or Ceph, which belong to every member whichever
+machine the play runs on.
+
+A queued run says which machine it waits for, and asks it again after two
+seconds, then less and less often up to fifteen, since each question is an SSH
+login on a machine that runs guests. It keeps its place in the queue of
+[D76](#d76). The three gestures that commit before their run are refused, as
+they are when the run is going here.
+
+### What it does not see
+
+- A node without the site key can ask nobody. It converges only itself, and
+  says on each run whom it could not ask.
+- A machine cut off from the network with a run going is one that does not
+  answer.
+- A playbook launched from a conventional Ansible control machine takes no
+  lock.
+- A node whose version predates this one reads nobody. The others read its
+  lock all the same, so the protection is whole once every node is updated.

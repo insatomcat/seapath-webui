@@ -104,8 +104,9 @@ const RunWatch = (function () {
     const badge = element("run-watch-state");
     badge.className = RunStream.stateClass(shown);
     badge.textContent = shown;
-    if (record.message) {
-      say(record.message);
+    const said = (record.warnings || []).concat(record.message || []);
+    if (said.length) {
+      say(said.join(" "));
     } else if (shown === "queued") {
       say(
         "Queued behind the run that is going. It starts on its own when the " +

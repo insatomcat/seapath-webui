@@ -130,6 +130,12 @@ class RunRecord(BaseModel):
     return_code: int | None = None
     progress: RunProgress = Field(default_factory=RunProgress)
     message: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+    """What was not known when the run started, and it started all the same.
+
+    A machine that could not be asked whether a run was going there, so far.
+    Apart from `message`, which the end of the run writes over.
+    """
     # The files this run was given, beside the inventory: what the mirror of
     # the collection held at its root, and where each name came from. An
     # artefact leaves no trace in `git log`, so this is where "which quadlet

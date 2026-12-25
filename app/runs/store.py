@@ -36,7 +36,7 @@ _EVENTS = "events.jsonl"
 _LOG = "stdout.log"
 _INVENTORY = "inventory.yaml"
 _SITE = "site"
-_LOCK = ".lock"
+LOCK_NAME = ".lock"
 # Where a playbook that measures something fetches what it measured. Its own
 # directory rather than the run root, which ansible-runner owns: `artifacts`,
 # `env` and `inventory` are laid out there and a fetch landing among them is a
@@ -276,6 +276,11 @@ class RunStore:
         except OSError:
             return ""
 
+    def discard(self, run_id: str) -> None:
+        """Forget a run refused after its directory was made."""
+        self._unwritten.pop(run_id, None)
+        shutil.rmtree(self.directory(run_id), ignore_errors=True)
+
     # The run lock
 
     def acquire(self, run_id: str, description: str | None = None) -> None:
@@ -287,7 +292,7 @@ class RunStore:
         convergence that is already going.
         """
         self._root.mkdir(parents=True, exist_ok=True)
-        path = self._root / _LOCK
+        path = self._root / LOCK_NAME
         try:
             descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
@@ -306,10 +311,10 @@ class RunStore:
 
     def release(self, run_id: str) -> None:
         if self._lock_holder() in (run_id, None):
-            (self._root / _LOCK).unlink(missing_ok=True)
+            (self._root / LOCK_NAME).unlink(missing_ok=True)
 
     def locked(self) -> bool:
-        return (self._root / _LOCK).exists()
+        return (self._root / LOCK_NAME).exists()
 
     def lock_description(self) -> str:
         """What the lock holder calls itself, for a refusal to name it."""
@@ -324,7 +329,7 @@ class RunStore:
 
     def _lock_lines(self) -> list[str]:
         try:
-            return (self._root / _LOCK).read_text().splitlines()
+            return (self._root / LOCK_NAME).read_text().splitlines()
         except OSError:
             return []
 
@@ -373,7 +378,7 @@ class RunStore:
         # A lock left behind by a service that died is a node that refuses
         # every run until someone deletes a file, which is a worse failure
         # than the concurrency it guards against.
-        (self._root / _LOCK).unlink(missing_ok=True)
+        (self._root / LOCK_NAME).unlink(missing_ok=True)
         # A node upgraded to an image that keeps fewer runs than it holds gives
         # them back at once rather than one per run launched.
         self.prune()

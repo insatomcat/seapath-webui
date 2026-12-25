@@ -75,6 +75,7 @@ def build(
     collections: Path | None = None,
     seed_builder=lambda: "/usr/bin/cloud-localds",
     before_launch=lambda: None,
+    peers=None,
 ) -> RunService:
     return RunService(
         store=store,
@@ -96,6 +97,7 @@ def build(
         # inherited from whoever is running the suite.
         seed_builder=seed_builder,
         before_launch=before_launch,
+        peers=peers,
     )
 
 

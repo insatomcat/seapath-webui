@@ -81,6 +81,7 @@ from app.inventory.repository import InventoryRepository
 from app.inventory.service import InventoryService
 from app.inventory.wizard import ClusterWizard
 from app.runs.adapter import AnsibleRunnerAdapter, RunAdapter
+from app.runs.elsewhere import PeerRuns
 from app.runs.install import CollectionInstaller
 from app.runs.service import RunPaths, RunService
 from app.runs.store import RunStore
@@ -441,22 +442,42 @@ def create_app(
         app.state.inventory_service, tags=tag_source
     )
 
+    # One SSH runner for every reading that takes that path: the backup server
+    # listing, the journals, the metrics proxy certificate and the run lock of the
+    # other machines. It is built here because the runs need it, and the readings
+    # further down share the one that was built.
+    remote = remote_runner or (
+        FakeRemoteRunner(rbd_answers()) if settings.use_fakes else SshRemoteRunner()
+    )
+    # A reading into this node at its administration address needs the trust
+    # a run repairs before it connects, and gets the same repair.
+    remote = RefreshingRemoteRunner(
+        remote,
+        lambda: refresh_local_trust(
+            hostname,
+            reader,
+            app.state.trust_service,
+            settings,
+            app.state.inventory_service,
+        ),
+    )
+    run_paths = RunPaths(
+        # Looked up at each access, so a collection installed on the node
+        # is what the next run executes, with no restart.
+        collections_root=resolve_collections,
+        private_key_file=settings.self_private_key_file,
+        known_hosts_file=settings.known_hosts_file,
+        ssh_config_file=settings.client_ssh_config_file,
+        # Looked up at each launch, so adding or removing the site key
+        # takes effect on the next run rather than on the next restart.
+        extra_key_files=_site_keys(settings),
+    )
     app.state.run_service = RunService(
         store=run_store,
         adapter=run_adapter or _default_run_adapter(settings),
         inventory=app.state.inventory_service,
         trust=app.state.trust_service,
-        paths=RunPaths(
-            # Looked up at each access, so a collection installed on the node
-            # is what the next run executes, with no restart.
-            collections_root=resolve_collections,
-            private_key_file=settings.self_private_key_file,
-            known_hosts_file=settings.known_hosts_file,
-            ssh_config_file=settings.client_ssh_config_file,
-            # Looked up at each launch, so adding or removing the site key
-            # takes effect on the next run rather than on the next restart.
-            extra_key_files=_site_keys(settings),
-        ),
+        paths=run_paths,
         hostname=hostname,
         collection_version=settings.collection_version,
         # Read through the adapter on each call, so the fake answers in the
@@ -469,6 +490,13 @@ def create_app(
             app.state.trust_service,
             settings,
             app.state.inventory_service,
+        ),
+        peers=PeerRuns(
+            inventory=app.state.inventory_service,
+            remote=remote,
+            keys=run_paths,
+            ansible_user=settings.ansible_user,
+            runs_dir=settings.runs_dir,
         ),
     )
 
@@ -493,25 +521,6 @@ def create_app(
     # an operator asked for empties it first, which is what `fresh` does on
     # those endpoints. `scrape_window_seconds: 0` turns it off. See D45.
     app.state.scrapes = ScrapeCache(settings.scrape_window_seconds)
-    # One SSH runner for every reading that takes that path: the backup server
-    # listing, the journals, and the metrics proxy certificate below. It is built
-    # here because the metrics client needs it, and the readings further down
-    # share the one that was built.
-    remote = remote_runner or (
-        FakeRemoteRunner(rbd_answers()) if settings.use_fakes else SshRemoteRunner()
-    )
-    # A reading into this node at its administration address needs the trust
-    # a run repairs before it connects, and gets the same repair.
-    remote = RefreshingRemoteRunner(
-        remote,
-        lambda: refresh_local_trust(
-            hostname,
-            reader,
-            app.state.trust_service,
-            settings,
-            app.state.inventory_service,
-        ),
-    )
     # A machine carrying `deploy_metrics_proxy_enabled` serves every exporter
     # of this fan out on its own path of one TLS port and serves none of them
     # on the administration network. Its certificate is verified against the copy read

@@ -42,8 +42,8 @@ const RunGoing = (function () {
   function draw(run, queued) {
     queued = queued || [];
     if (!run && queued.length) {
-      // The queue is waiting on a collection installation, which holds the
-      // same lock and has no record to lead to.
+      // The queue is waiting on a collection installation or on a run of
+      // another machine, and neither has a record here to lead to.
       run = queued[0];
       queued = queued.slice(1);
     }

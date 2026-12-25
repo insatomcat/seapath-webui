@@ -272,8 +272,10 @@
     ]);
 
     const message = element("run-message");
-    message.textContent = record.message || "";
-    message.hidden = !record.message;
+    // What was not known when it started stays beside what it ended with.
+    const said = (record.warnings || []).concat(record.message || []);
+    message.textContent = said.join(" ");
+    message.hidden = !said.length;
 
     renderHosts(record.progress.hosts);
     renderTimings(record.progress.durations);

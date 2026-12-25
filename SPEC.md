@@ -257,10 +257,11 @@ wall of text.
   ends with a reboot of every machine, including the one running the playbook,
   and the network roles can cut the connection under the process. The UI warns
   before launching those, and offers to relaunch after the reboot.
-- One run at a time per node, enforced by a lock. The lock is a file of the node
-  that launches the run, so two operators on two nodes can converge the same
-  machines at once, and a site launches its runs from one node. A lock the
-  whole cluster sees is planned, not implemented.
+- One run at a time for the machines of an inventory, whichever node launches
+  it. The lock is a file of the node that launches the run, and a node that has
+  taken its own reads the others' before it starts anything. A machine that
+  does not answer is named on the run, which starts. See
+  [D84](docs/decisions.md#d84).
 - `any_errors_fatal = True` means a single host failure aborts everything. The
   run view shows which hosts were done, which were not, and what to do next.
 

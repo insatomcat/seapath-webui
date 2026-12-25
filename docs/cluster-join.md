@@ -297,7 +297,7 @@ every remaining member is planned with the exchange.
 | Token expired or already used | Planned: abort, offer to generate a new one on A |
 | Trust established but the playbook fails midway | The mesh and the inventory stay, the run is re-runnable, the run view names the hosts that were reached |
 | A member is unreachable when replicating the inventory | The push names that machine in its result, the machines that were reached hold the commit, and the page shows the commit each one holds |
-| Two operators launch a run from two nodes at once | Nothing stops the second: the run lock is per node. A lock the whole cluster sees is planned, not implemented |
+| Two operators launch a run from two nodes at once | The second waits in its node's queue and says which machine it waits for. A node reads the run lock of the others over SSH, so one it cannot reach is named on the run and does not hold it back. See [D84](decisions.md#d84) |
 | Quorum lost | The inventory stays writable and replicable, since git decides which copy wins. A run is still possible, which is what makes `cluster_remove_machine.yaml` usable from the surviving node. The cluster view is degraded but still readable |
 
 ## 8. Test plan

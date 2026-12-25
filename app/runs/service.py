@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import re
 import shutil
 import threading
@@ -43,6 +44,7 @@ from app.runs.catalogue import (
     VariableSpec,
     VariableType,
 )
+from app.runs.elsewhere import Elsewhere, NoPeers, Peers
 from app.runs.models import RunProgress, RunRecord, RunState
 from app.runs.scope import RunScope, Scope, ScopeRefused
 from app.runs.store import RunLocked, RunStore, rebooted_message
@@ -65,6 +67,27 @@ _SWITCH_WORDS = {
 # How often the queue looks at the lock when no run ending has woken it, which
 # is the case of a collection installation letting go.
 _QUEUE_POLL_SECONDS = 2.0
+
+# How long a run waits before the machine that held it back is asked again: a
+# short while at first, since two nodes launching together both step back, then
+# longer each time, since a convergence lasts minutes and each question is an
+# SSH login on a machine that runs guests. See D84.
+_ELSEWHERE_FIRST_SECONDS = 2.0
+_ELSEWHERE_LONGEST_SECONDS = 15.0
+
+
+def _pause(asked: int) -> float:
+    """The wait after the `asked`th refusal, drawn so two nodes never agree."""
+    longest = min(
+        _ELSEWHERE_LONGEST_SECONDS, _ELSEWHERE_FIRST_SECONDS * 2 ** min(asked - 1, 10)
+    )
+    return random.uniform(longest / 2, longest)  # noqa: S311 - a delay
+
+
+def _named(answers: dict[str, str]) -> str:
+    """Machines and what each answered, as one sentence reads them."""
+    return "; ".join(f"{name}: {answer}" for name, answer in answers.items())
+
 
 # How often the record of a run going is written, at most. What the run did in
 # between is in its event stream, where each event is written as it comes.
@@ -118,6 +141,9 @@ class _Prepared:
 
     `seeded` is the staged inventory carrying the root password hashes, held
     in memory while the run waits and written to its copy when it starts.
+
+    `behind` names the machines whose run it waits for, and `asked` how many
+    times they said so.
     """
 
     record: RunRecord
@@ -128,6 +154,8 @@ class _Prepared:
     staged: staging.Staging | None = None
     playbook: str | None = None
     seeded: str | None = None
+    behind: tuple[str, ...] = ()
+    asked: int = 0
 
 
 class _Recorder:
@@ -197,6 +225,7 @@ class RunService:
             catalogue.SEED_TOOL
         ),
         before_launch: Callable[[], None] = lambda: None,
+        peers: Peers | None = None,
     ) -> None:
         self._store = store
         self._adapter = adapter
@@ -224,6 +253,9 @@ class RunService:
         # came up after it, or changed since, is one no run could reach this
         # machine by. See `app.core.bootstrap.refresh_local_trust`.
         self._before_launch = before_launch
+        # The other machines of the inventory, asked whether a run is going
+        # there once this node holds its own lock. See `app.runs.elsewhere`.
+        self._peers = peers or NoPeers()
         self._cancelled: set[str] = set()
         self._finished: list[Callable[[RunRecord], None]] = []
         # The runs whose own copy of the inventory was given a root password,
@@ -813,7 +845,6 @@ class RunService:
         state = self._inventory.state()
         return state.inventory.mode if state.inventory else Mode.STANDALONE
 
-    @one_write()
     def _launch(
         self,
         entry: PlaybookEntry,
@@ -827,7 +858,63 @@ class RunService:
         writable: tuple[str, ...] = (),
         queue: bool = False,
     ) -> RunRecord:
-        """Check a run, stage it, and start it or queue it.
+        """Accept a run, and start it unless one is going on another machine.
+
+        The other machines are asked once the run is accepted, outside the
+        writer's turn that took, since what waits on a machine must not hold up
+        every other write.
+        """
+        prepared = self._accept(
+            entry,
+            launched_by,
+            variables,
+            check,
+            play,
+            guest,
+            scope,
+            root_passwords,
+            writable,
+            queue,
+        )
+        record = prepared.record
+        if record.state is RunState.QUEUED:
+            return record
+        elsewhere = self._elsewhere(record.id)
+        if not elsewhere.going:
+            self._start(prepared, elsewhere)
+        elif queue:
+            self._step_back(prepared, elsewhere)
+        else:
+            self._store.discard(record.id)
+            self._cancelled.discard(record.id)
+            self._give_back(record)
+            raise ApiError(
+                "run_in_progress",
+                (
+                    "A run is already going on another machine of this "
+                    f"inventory. {_named(elsewhere.going)}. Two operators must "
+                    "not converge the same machines at once."
+                ),
+                409,
+                {"machines": list(elsewhere.going)},
+            )
+        return record
+
+    @one_write()
+    def _accept(
+        self,
+        entry: PlaybookEntry,
+        launched_by: str,
+        variables: dict[str, Any] | None = None,
+        check: bool = False,
+        play: str | None = None,
+        guest: str | None = None,
+        scope: RunScope | None = None,
+        root_passwords: dict[str, str] | None = None,
+        writable: tuple[str, ...] = (),
+        queue: bool = False,
+    ) -> _Prepared:
+        """Check a run and stage it, holding the lock or queued behind it.
 
         A writer's turn although it writes nothing to the inventory: what is
         checked, the commit the record names and the tree the run is given are
@@ -944,7 +1031,8 @@ class RunService:
                 # they were asked for, and straight away when nothing is.
                 now = not self._queue and self._try_acquire(run_id)
             if not now:
-                return self._enqueue(prepared, play, writable, root_passwords)
+                self._enqueue(prepared, play, writable, root_passwords)
+                return prepared
         else:
             with self._queue_lock:
                 waiting = len(self._queue)
@@ -972,8 +1060,20 @@ class RunService:
         except Exception as error:
             self._abandon(prepared, error)
             raise
-        self._start(prepared)
-        return record
+        return prepared
+
+    def _elsewhere(self, run_id: str, only: tuple[str, ...] | None = None) -> Elsewhere:
+        """What the other machines answer, whatever happens on the way.
+
+        A launch that waited for every machine to answer could not take a dead
+        one out of the cluster, so what could not be asked is said on the run
+        and does not hold it back.
+        """
+        try:
+            return self._peers.ask(run_id, only)
+        except Exception as error:
+            logger.exception("The other machines could not be asked")
+            return Elsewhere(silent={"the other machines": str(error)})
 
     def _try_acquire(self, run_id: str) -> bool:
         try:
@@ -1033,7 +1133,7 @@ class RunService:
             prepared.playbook = str(target)
         self._store.save(record)
 
-    def _start(self, prepared: _Prepared) -> None:
+    def _start(self, prepared: _Prepared, elsewhere: Elsewhere) -> None:
         """Start a staged run, holding the lock already.
 
         Raises when it could not start. The record then says so and the lock
@@ -1065,6 +1165,14 @@ class RunService:
             )
             record.state = RunState.RUNNING
             record.started_at = datetime.now(tz=UTC)
+            # What it was waiting for, when it waited.
+            record.message = None
+            if elsewhere.silent:
+                record.warnings = [
+                    "Started without knowing whether a run is going on every "
+                    "other machine of the inventory. Not known for "
+                    f"{_named(elsewhere.silent)}."
+                ]
             # Read again at the start: a run that waited may start on a
             # collection installed while it waited, and the mirror links to
             # whichever is installed when it plays.
@@ -1087,6 +1195,7 @@ class RunService:
                 # are different acts under the same playbook name.
                 limit=prepared.limit or "",
                 machines=",".join(record.machines or []),
+                unasked=",".join(elsewhere.silent),
             )
             threading.Thread(
                 target=self._execute,
@@ -1162,11 +1271,43 @@ class RunService:
         with self._queue_lock:
             self._queue.append(prepared)
             position = len(self._queue)
-            if self._dispatcher is None:
-                self._dispatcher = threading.Thread(
-                    target=self._dispatch, name="run-queue", daemon=True
-                )
-                self._dispatcher.start()
+            self._dispatching()
+        self._audit_queued(prepared, position)
+        return record
+
+    def _step_back(self, prepared: _Prepared, elsewhere: Elsewhere) -> None:
+        """Queue a run accepted here that another machine's run holds back.
+
+        First in the queue: it held the lock, so whatever is queued was asked
+        for after it.
+        """
+        record = prepared.record
+        with self._queue_lock:
+            record.state = RunState.QUEUED
+            self._queue.appendleft(prepared)
+            self._held_back(prepared, elsewhere)
+            self._store.release(record.id)
+            self._dispatching()
+        self._audit_queued(prepared, 1)
+        if record.id in self._cancelled:
+            self._cancelled.discard(record.id)
+            self.cancel(record.id)
+
+    def _held_back(self, prepared: _Prepared, elsewhere: Elsewhere) -> None:
+        """Say on a queued run which machine it waits for."""
+        prepared.behind = tuple(elsewhere.going)
+        prepared.asked += 1
+        message = (
+            "Waiting for the run going on another machine of this inventory. "
+            f"{_named(elsewhere.going)}. This one starts on its own once that "
+            "has ended."
+        )
+        if prepared.record.message != message:
+            prepared.record.message = message
+            self._keep(prepared.record)
+
+    def _audit_queued(self, prepared: _Prepared, position: int) -> None:
+        record = prepared.record
         audit_event(
             "run.queued",
             run=record.id,
@@ -1176,18 +1317,27 @@ class RunService:
             commit=record.inventory_commit,
             position=position,
             machines=",".join(record.machines or []),
+            behind=",".join(prepared.behind),
         )
-        return record
+
+    def _dispatching(self) -> None:
+        """Have the thread that starts the queued runs, holding their lock."""
+        if self._dispatcher is None:
+            self._dispatcher = threading.Thread(
+                target=self._dispatch, name="run-queue", daemon=True
+            )
+            self._dispatcher.start()
 
     def _dispatch(self) -> None:
         """Start the queued runs one after the other, until none is left.
 
-        The head of the queue starts the moment it can take the lock. It is
-        woken by the end of a run, and polls besides, since a collection
-        installation takes the same lock and says nothing when it lets go.
-        A run that fails does not stop the ones behind it, and neither does
-        one that could not start: each was confirmed on its own, against its
-        own frozen inventory.
+        The head of the queue starts the moment it can take the lock and no
+        other machine has a run going. It is woken by the end of a run, and
+        polls besides, since a collection installation takes the same lock and
+        says nothing when it lets go, and neither does another machine. A run
+        that fails does not stop the ones behind it, and neither does one that
+        could not start: each was confirmed on its own, against its own frozen
+        inventory.
         """
         while True:
             with self._queue_lock:
@@ -1195,26 +1345,59 @@ class RunService:
                     self._dispatcher = None
                     return
                 head = self._queue[0]
-                try:
-                    taken = self._try_acquire(head.record.id)
-                except OSError:
-                    # This thread is the whole queue, so it waits for the disk
-                    # rather than ending on it.
-                    logger.exception("The queue could not take the run lock")
-                    taken = False
-                if taken:
-                    self._queue.popleft()
-                    self._turn.clear()
-                else:
-                    head = None
-            if head is None:
-                self._turn.wait(_QUEUE_POLL_SECONDS)
+            wait = self._advance(head)
+            if wait:
+                self._turn.wait(wait)
                 self._turn.clear()
-                continue
+
+    def _advance(self, head: _Prepared) -> float:
+        """Start the head of the queue, or say how long to wait before again."""
+        run_id = head.record.id
+        if head.behind:
+            # Asked before this node's lock is taken, so that a run waiting
+            # here is never what holds back the next one there.
+            elsewhere = self._elsewhere(run_id, head.behind)
+            if elsewhere.going:
+                return self._still_behind(head, elsewhere)
+        with self._queue_lock:
+            if not self._first(head):
+                return 0
             try:
-                self._start(head)
+                taken = self._try_acquire(run_id)
+            except OSError:
+                # This thread is the whole queue, so it waits for the disk
+                # rather than ending on it.
+                logger.exception("The queue could not take the run lock")
+                taken = False
+            if not taken:
+                return _QUEUE_POLL_SECONDS
+            self._turn.clear()
+        elsewhere = self._elsewhere(run_id)
+        with self._queue_lock:
+            # It may have been taken out while the machines were asked.
+            starts = self._first(head) and not elsewhere.going
+            if starts:
+                self._queue.popleft()
+            else:
+                self._store.release(run_id)
+        if elsewhere.going:
+            return self._still_behind(head, elsewhere)
+        if starts:
+            try:
+                self._start(head, elsewhere)
             except Exception:
-                logger.exception("Queued run %s could not start", head.record.id)
+                logger.exception("Queued run %s could not start", run_id)
+        return 0
+
+    def _first(self, prepared: _Prepared) -> bool:
+        return bool(self._queue) and self._queue[0] is prepared
+
+    def _still_behind(self, head: _Prepared, elsewhere: Elsewhere) -> float:
+        with self._queue_lock:
+            if not self._first(head):
+                return 0
+            self._held_back(head, elsewhere)
+            return _pause(head.asked)
 
     def queued(self) -> list[RunRecord]:
         """The runs waiting for their turn, the next one first."""
@@ -1238,6 +1421,8 @@ class RunService:
                     "no machine."
                 )
                 self._keep(record)
+                # The next one may have nothing to wait for.
+                self._turn.set()
                 audit_event("run.dequeued", run=run_id)
                 return record
         record = self._store.load(run_id)

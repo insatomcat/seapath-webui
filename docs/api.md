@@ -283,6 +283,14 @@ container workload and a restore that declares its workload, which commit to
 the inventory first and are refused with `409 run_in_progress`. See
 [D76](decisions.md#d76).
 
+A run going on another machine of the inventory counts as one going here. The
+service reads the run lock of each before it starts a run, over SSH, which
+takes a launch up to some eight seconds when a machine does not answer. With
+`queue: true` the run waits `queued`, its `message` naming the machine and its
+run. Without it, the `409 run_in_progress` carries `machines`, the ones where a
+run is going. A machine that could not be asked is named in the run's
+`warnings`, and the run starts. See [D84](decisions.md#d84).
+
 What it does take is a `scope`: `{"groups": ["hypervisors"], "hosts": ["node2",
 "guest3"]}`. Every name is checked against the groups and hosts the inventory
 declares, which is what makes it a choice from a list rather than the free form
@@ -995,9 +1003,8 @@ written into the run's own staged tree and the run is otherwise ordinary, with
 the same lock, the same event stream and the same record, so the answer is a
 `202` and a `run_id` that the Runs page shows. See [D30](decisions.md#d30).
 
-The lock is worth stating: one run at a time per node covers these too, so a
-start is refused while a convergence launched from this node is going, with
-`409 run_in_progress`.
+The lock is worth stating: one run at a time covers these too, so a start
+waits in the queue while a convergence is going, on this node or on another.
 
 `name` is checked against the guests this node knows about, the declared ones
 and the ones Pacemaker reports, and an unknown one is `404 unknown_guest`. The
@@ -1215,7 +1222,7 @@ page asks the question instead, naming what is about to be erased. A full
 backup purges the snapshots of every image it exports, which retires the
 increments of the previous backup, and that is in the confirmation.
 
-**A backup holds this node's run lock for as long as it takes.** It is not
+**A backup holds the run lock for as long as it takes.** It is not
 carved out of the one run at a time rule: a backup reads every image of the
 pool and pushes the result off the cluster, which is exactly the kind of act
 that should not overlap a convergence. Cancel on the run is the way out.
