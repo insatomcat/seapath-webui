@@ -14,7 +14,9 @@ See D23 in docs/decisions.md for why the node carries one at all.
 
 from __future__ import annotations
 
+import asyncio
 import tempfile
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Request
@@ -24,6 +26,7 @@ from app.core.auth import Role, User
 from app.core.errors import ApiError
 from app.core.logging import audit_event
 from app.core.security import require_role
+from app.core.uploads import receive
 from app.inventory.service import InventoryService
 from app.runs import catalogue
 from app.runs.install import (
@@ -84,6 +87,20 @@ def read_collection(request: Request, user: User = viewer) -> CollectionState:
     return _state(request)
 
 
+async def _within_limit(request: Request) -> AsyncIterator[bytes]:
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > MAX_ARCHIVE_BYTES:
+            raise ApiError(
+                "archive_too_large",
+                f"A collection archive above {MAX_ARCHIVE_BYTES // (1024 * 1024)} "
+                "MB is something other than a collection.",
+                413,
+            )
+        yield chunk
+
+
 @router.put("")
 async def install_collection(request: Request, user: User = admin) -> CollectionState:
     """Install an uploaded `seapath.ansible` collection on this node.
@@ -94,33 +111,28 @@ async def install_collection(request: Request, user: User = admin) -> Collection
     is built beside the live one and renamed over it, so a refusal leaves the
     node running what it ran before.
     """
-    installer = _installer(request)
     with tempfile.NamedTemporaryFile(suffix=".tar.gz") as handle:
-        received = 0
-        async for chunk in request.stream():
-            received += len(chunk)
-            if received > MAX_ARCHIVE_BYTES:
-                raise ApiError(
-                    "archive_too_large",
-                    f"A collection archive above {MAX_ARCHIVE_BYTES // (1024 * 1024)} "
-                    "MB is something other than a collection.",
-                    413,
-                )
-            handle.write(chunk)
+        received = await receive(handle, _within_limit(request))
         handle.flush()
-        archive = Path(handle.name)
         if not received:
             raise ApiError(
                 "empty_archive", "The request carried no archive at all.", 400
             )
-        try:
-            info = installer.install(archive)
-        except RefusedArchive as error:
-            raise ApiError("refused_archive", str(error), 400) from error
-        except RunLocked as error:
-            raise ApiError("run_in_progress", str(error), 409) from error
-        except (InstallFailed, OSError) as error:
-            raise ApiError("install_failed", str(error), 500) from error
+        # In a thread: it copies a tree of thousands of files and runs
+        # `ansible-galaxy`, and the consoles and the event streams are served
+        # by the loop this runs on.
+        return await asyncio.to_thread(_install, request, Path(handle.name), user)
+
+
+def _install(request: Request, archive: Path, user: User) -> CollectionState:
+    try:
+        info = _installer(request).install(archive)
+    except RefusedArchive as error:
+        raise ApiError("refused_archive", str(error), 400) from error
+    except RunLocked as error:
+        raise ApiError("run_in_progress", str(error), 409) from error
+    except (InstallFailed, OSError) as error:
+        raise ApiError("install_failed", str(error), 500) from error
 
     state = _state(request)
     audit_event(

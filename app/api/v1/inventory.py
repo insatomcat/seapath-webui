@@ -656,12 +656,16 @@ async def write_file(
     """
     service = _service(request)
     content = await _body_within(request, service.max_file_bytes)
+    # In a thread: this waits for the writer before it, and the consoles and
+    # the event streams are served by the loop this runs on.
+    return await asyncio.to_thread(_store_file, service, path, content, user)
+
+
+def _store_file(
+    service: InventoryService, path: str, content: bytes, user: User
+) -> FileResponseModel:
     try:
-        # In a thread: this waits for the writer before it, and the consoles
-        # and the event streams are served by the loop this runs on.
-        commit = await asyncio.to_thread(
-            service.save_file, path, content, user.username
-        )
+        commit = service.save_file(path, content, user.username)
     except UnsafePath as error:
         raise _unsafe(error) from error
     except RefusedFile as error:

@@ -18,14 +18,15 @@ is the trace that remains.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import shutil
 from collections.abc import AsyncIterable, Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import BinaryIO
 
+from app.core.uploads import receive
 from app.inventory import files as tree
 
 logger = logging.getLogger(__name__)
@@ -46,8 +47,8 @@ class ArtefactStore:
         return tree.resolve_within(self._root, path)
 
     @contextmanager
-    def _receiving(self, path: str) -> Iterator[tuple[BinaryIO, Path]]:
-        """An upload in progress, landing beside its target.
+    def _receiving(self, path: str) -> Iterator[tuple[Path, Path]]:
+        """Where an upload is written, beside the target it is renamed to.
 
         Renamed once the last chunk is in, so a run launched during an upload
         reads either the previous file or the new one. Half a VM image, pushed
@@ -57,13 +58,16 @@ class ArtefactStore:
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(f".{target.name}.uploading")
         try:
-            with temporary.open("wb") as handle:
-                yield handle, target
-            os.replace(temporary, target)
+            yield temporary, target
         except BaseException:
             temporary.unlink(missing_ok=True)
             raise
-        logger.info("Stored the artefact %s (%d bytes)", path, target.stat().st_size)
+
+    def _land(self, temporary: Path, target: Path) -> tree.StoredFile:
+        os.replace(temporary, target)
+        stored = tree.describe(self._root, target)
+        logger.info("Stored the artefact %s (%d bytes)", stored.path, stored.size)
+        return stored
 
     def write(self, path: str, chunks: Iterable[bytes]) -> tree.StoredFile:
         """Stream an upload to disk.
@@ -72,24 +76,25 @@ class ArtefactStore:
         files too big to hold in memory, and a service that read one into a
         buffer would die of it on a node with 16 GB of RAM.
         """
-        with self._receiving(path) as (handle, target):
-            for chunk in chunks:
-                handle.write(chunk)
-        return tree.describe(self._root, target)
+        with self._receiving(path) as (temporary, target):
+            with temporary.open("wb") as handle:
+                for chunk in chunks:
+                    handle.write(chunk)
+            return self._land(temporary, target)
 
     async def write_stream(
         self, path: str, chunks: AsyncIterable[bytes]
     ) -> tree.StoredFile:
         """The same, fed by a request body as it arrives.
 
-        The write between two chunks is short enough to leave the event loop
-        responsive, which matters: the page polling a run in progress is served
-        by the same process as the upload of a twenty gigabyte image.
+        The disk is waited for in a thread: the page polling a run in progress
+        is served by the same process as the upload of a twenty gigabyte image,
+        and replacing one gives its twenty gigabytes back first.
         """
-        with self._receiving(path) as (handle, target):
-            async for chunk in chunks:
-                handle.write(chunk)
-        return tree.describe(self._root, target)
+        with self._receiving(path) as (temporary, target):
+            with temporary.open("wb") as handle:
+                await receive(handle, chunks)
+            return await asyncio.to_thread(self._land, temporary, target)
 
     def delete(self, path: str) -> bool:
         target = self.file_path(path)

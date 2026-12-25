@@ -10,17 +10,26 @@ Nothing here measures a time: each test counts the work, or says where it ran.
 
 from __future__ import annotations
 
+import asyncio
+import os
 import threading
 import time
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from app.inventory import delivery
+from app.inventory.service import InventoryService
 from app.runs import fake
 from app.runs import service as runs_service
 from app.runs import store as store_module
+from app.runs.install import CollectionInstaller
 from app.runs.models import RunRecord, RunState
 from app.runs.store import RunStore
+from tests.fakes import build_collection_archive
+from tests.test_containers import CLUSTER, _import
+from tests.test_deliveries import _build, _stage
 from tests.test_runs import (  # noqa: F401
     build,
     inventory,
@@ -181,3 +190,82 @@ def test_the_runs_held_in_memory_are_bounded(
     assert len(kept.list(200)) == 12
     # The newest, which are the ones every page asks for.
     assert sorted(kept._read) == [f"run-{index:02}" for index in range(7, 12)]
+
+
+# The loop everybody shares
+
+
+@pytest.fixture
+def on_the_loop(monkeypatch: pytest.MonkeyPatch):
+    """Watch functions, and name the ones the event loop had to wait for."""
+    called: dict[str, bool] = {}
+
+    def watch(owner: object, name: str) -> dict[str, bool]:
+        real = getattr(owner, name)
+
+        def watched(*args, **kwargs):
+            try:
+                asyncio.get_running_loop()
+                called[name] = True
+            except RuntimeError:
+                called[name] = called.get(name, False)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, watched)
+        return called
+
+    return watch
+
+
+def test_a_delivery_is_unpacked_off_the_loop(
+    signed_in: TestClient, tmp_path: Path, on_the_loop
+) -> None:
+    _import(signed_in, CLUSTER)
+    on_the_loop(delivery, "unpack")
+    called = on_the_loop(delivery, "read")
+
+    assert _stage(signed_in, _build(tmp_path))["findings"] == []
+
+    assert called == {"unpack": False, "read": False}
+
+
+def test_a_collection_is_installed_off_the_loop(
+    signed_in: TestClient, tmp_path: Path, on_the_loop
+) -> None:
+    on_the_loop(CollectionInstaller, "install")
+    called = on_the_loop(InventoryService, "record_event")
+
+    response = signed_in.put(
+        "/api/v1/collection", content=build_collection_archive(tmp_path).read_bytes()
+    )
+
+    assert response.status_code == 200, response.text
+    assert called == {"install": False, "record_event": False}
+
+
+def test_a_file_is_stored_and_found_again_off_the_loop(
+    signed_in: TestClient, on_the_loop
+) -> None:
+    on_the_loop(InventoryService, "save_file")
+    called = on_the_loop(InventoryService, "files")
+
+    response = signed_in.put(
+        "/api/v1/inventory/files/files/snmpd.conf", content=b"rocommunity\n"
+    )
+
+    assert response.json()["stored"]["path"] == "files/snmpd.conf"
+    assert called == {"save_file": False, "files": False}
+
+
+def test_an_artefact_is_written_off_the_loop(
+    signed_in: TestClient, on_the_loop
+) -> None:
+    # Where a full disk or a slow one is felt: the rename that ends the upload.
+    called = on_the_loop(os, "replace")
+
+    response = signed_in.put(
+        "/api/v1/inventory/artefacts/files/guest.qcow2", content=b"\x00" * 200_000
+    )
+
+    assert response.json()["size"] == 200_000
+    assert called == {"replace": False}

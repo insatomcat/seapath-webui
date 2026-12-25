@@ -38,6 +38,7 @@ again from nothing: its RBD image is put aside and a new one created.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import shutil
 import time
@@ -49,6 +50,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, Field
 
+from app.core.uploads import receive
 from app.inventory import delivery, quadlets, references
 from app.inventory.service import InventoryService, RefusedFile, one_write
 from app.services.containers import WORKLOAD_PLAYBOOK, ContainerService
@@ -189,23 +191,28 @@ class DeliveryService:
     # Staging
 
     async def stage(self, chunks: AsyncIterable[bytes]) -> StagedDelivery:
-        """Receive an archive, unpack it and check it."""
-        self._forget_stale()
-        staged = StagedDelivery(id=uuid.uuid4().hex)
-        home = self._imports / staged.id
+        """Receive an archive, unpack it and check it.
+
+        In threads: it holds container images, so unpacking and hashing it
+        takes seconds, and the consoles and the event streams are served by the
+        loop this runs on.
+        """
+        await asyncio.to_thread(self._forget_stale)
+        home = self._imports / uuid.uuid4().hex
         home.mkdir(parents=True)
         archive = home / "delivery.tar"
         with archive.open("wb") as handle:
-            async for chunk in chunks:
-                handle.write(chunk)
+            await receive(handle, chunks)
+        return await asyncio.to_thread(self._unpacked, home, archive)
+
+    def _unpacked(self, home: Path, archive: Path) -> StagedDelivery:
         try:
             root = delivery.unpack(archive, home / "tree")
         except delivery.InvalidDelivery as error:
-            staged.findings = error.findings
-            return staged
+            return StagedDelivery(id=home.name, findings=error.findings)
         finally:
             archive.unlink(missing_ok=True)
-        return self._describe(staged.id, root)
+        return self._describe(home.name, root)
 
     def staged(self, staged_id: str, name: str | None = None) -> StagedDelivery:
         """The staged delivery, as it would be installed under `name`, the
