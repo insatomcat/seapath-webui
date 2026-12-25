@@ -35,18 +35,18 @@ creates them itself. See [deployment.md](deployment.md#2-quadlet).
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
 | 1 | The container starts on a **standalone** node, where `/etc/corosync/authkey`, and possibly `/etc/ceph`, do not exist, and the badge reads `standalone` | A missing bind mount source is a podman behaviour, and the Debian package puts a `corosync.conf` on a machine that is in no cluster | |
-| 2 | `journalctl -u seapath-webui` shows the URL and the certificate fingerprint | The console banner is the whole trust story of the first connection | |
-| 3 | The browser reaches `https://<ip_addr>:8006/` and the certificate fingerprint matches the one on the console | | |
-| 3b | The certificate common name is the **node's** name, not a container id | The container's UTS namespace, which `Network=host` does not share | |
+| 2 | `journalctl -u seapath-webui` shows the URL and the certificate fingerprint | The console banner is the whole trust story of the first connection | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on the four machines |
+| 3 | The browser reaches `https://<ip_addr>:8006/` and the certificate fingerprint matches the one on the console | | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on the four machines |
+| 3b | The certificate common name is the **node's** name, not a container id | The container's UTS namespace, which `Network=host` does not share | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on the four machines |
 | 4 | `root` signs in with the password set by the installer | D6, and no group exists yet on a machine that never converged | |
 | 5 | An account in `seapath-viewer` signs in and sees the node view; an account in no SEAPATH group is refused, naming the groups | PAM and `getgrnam` against the host's real files | |
-| 6 | The node view shows the **machine's** hostname, not a container id | `/etc/hostname` mount and the UTS namespace | |
-| 7 | The kernel release, distribution and uptime match `uname -r`, `/etc/os-release` and `uptime` | | |
-| 8 | The isolated set matches `cat /sys/devices/system/cpu/isolated` | | |
-| 9 | Interface addresses match `ip addr`, and the default route interface matches `ip route` | `ip -j` output and the host network namespace | |
+| 6 | The node view shows the **machine's** hostname, not a container id | `/etc/hostname` mount and the UTS namespace | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
+| 7 | The kernel release, distribution and uptime match `uname -r`, `/etc/os-release` and `uptime` | | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
+| 8 | The isolated set matches `cat /sys/devices/system/cpu/isolated` | | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
+| 9 | Interface addresses match `ip addr`, and the default route interface matches `ip route` | `ip -j` output and the host network namespace | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
 | 10 | The disk list shows every disk with the same `by-path` name as `ls -l /dev/disk/by-path`, the boot disk marked in use and any spare marked available | The OSD selector at M4 depends on exactly this | |
-| 11 | `podman exec seapath-webui systemctl list-units` fails, and `podman exec seapath-webui journalctl -n1` fails | The container is meant to have no route to the host's systemd. This one is expected to fail and passes when it does | |
-| 12 | `systemctl show seapath-webui -p CPUAffinity` reports the housekeeping CPUs only | Real time safety | |
+| 11 | `podman exec seapath-webui systemctl list-units` fails, and `podman exec seapath-webui journalctl -n1` fails | The container is meant to have no route to the host's systemd. This one is expected to fail and passes when it does | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on the four machines |
+| 12 | `systemctl show seapath-webui -p CPUAffinity` reports the housekeeping CPUs only | Real time safety | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
 | 13 | `cyclictest` results on the isolated CPUs are unchanged with the service running and stopped | The service must be invisible to a real time guest | |
 | 14 | After a `podman stop` and start, the certificate fingerprint is unchanged and sessions are still valid | The material must be generated once, and the session secret persisted | |
 | 15 | Nothing outside `/etc/seapath/webui` was written. Compare `find /etc /var/lib -newer <marker> -not -path '/etc/seapath/*'` before and after a full browse of the UI | **The point of M0.** No writing anywhere | |
@@ -66,7 +66,7 @@ fall back to a plausible looking value.
 
 ### Result
 
-Not yet run.
+Checks 2, 3, 3b, 6 to 9, 11 and 12 passed on the `ccv` cluster on 2026-12-25.
 
 ## M1
 
@@ -78,10 +78,10 @@ playbook that reboots the host running it.
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | After the first start, `/home/ansible/.ssh/authorized_keys` still holds the ISO's site key, with one line appended | The suite proves the editing; only a real ISO proves the file it starts from | |
-| 2 | `ssh -i /etc/seapath/webui/ssh/id_ed25519_self ansible@<ip_addr> true` succeeds from inside the container, with no prompt | The whole self trust: the key, the `from=` restriction, and the `known_hosts` read from `/etc/ssh` | |
-| 3 | The seed inventory describes this machine correctly: address, interface, prefix, gateway | Discovery against a real `ip -j addr` and a real default route | |
-| 4 | Editing the inventory in the page and saving produces a commit whose author is the operator, visible in `git -C /etc/seapath/inventory log` | | |
+| 1 | After the first start, `/home/ansible/.ssh/authorized_keys` still holds the ISO's site key, with one line appended | The suite proves the editing; only a real ISO proves the file it starts from | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
+| 2 | `ssh -i /etc/seapath/webui/ssh/id_ed25519_self ansible@<ip_addr> true` succeeds from inside the container, with no prompt | The whole self trust: the key, the `from=` restriction, and the `known_hosts` read from `/etc/ssh` | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on the four machines |
+| 3 | The seed inventory describes this machine correctly: address, interface, prefix, gateway | Discovery against a real `ip -j addr` and a real default route | Passed on the `ccv` cluster on 2026-12-25, 0.3.265: the seed proposed names the macvlan that carries the administration address, its prefix and its gateway |
+| 4 | Editing the inventory in the page and saving produces a commit whose author is the operator, visible in `git -C /etc/seapath/inventory log` | | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
 | 5 | Exporting the inventory, then running `seapath_setup_main.yaml` from a conventional Ansible control machine, reports **no change** | **The acceptance criterion that matters.** If it fails, something configured a machine behind Ansible's back | |
 | 6 | A preview run (`check: true`) of `seapath_setup_main.yaml` completes and changes nothing | Check mode against real roles | |
 | 7 | A real `seapath_setup_main.yaml` with "converge without rebooting" succeeds, and the node view keeps saying the machine has not rebooted | | |
@@ -96,13 +96,13 @@ playbook that reboots the host running it.
 | 16 | On a node whose repository holds only the seed, a save from the page commits the file byte for byte as it was typed, comments included | The page must leave a freshly installed machine alone | Pending |
 | 17 | The site's own inventory, imported from the browser, shows every machine with its group variables resolved, no validation finding, and `this_host` naming this machine | The read only version of this check passed on elabo1 on 2026-08-31. Re-run against the importer | Passed on 2026-12-25 with the inventory exported from the `ccv` cluster, imported in a 0.3.265 on a laptop: four machines, fourteen guests, `this_host` right and the text byte for byte. On the cluster itself the one finding left is true, a machine with no PTP interface |
 | 18 | After 17, changing one variable in the page produces a commit whose diff is that one line, with every comment and every group variable of the site file still in place | The claim the page makes, against a file no fixture can fully stand in for | Passed on 2026-12-25 on that same copy: one line removed, one added, every comment in place |
-| 19 | The site key uploaded through the page reports the fingerprint `ssh-keygen -lf` prints for it, and `/etc/seapath/webui/ssh/id_site` is `0600` | | Pending |
-| 20 | Scanning the inventory's machines reports fingerprints matching `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` read on each machine | The scan is over the network, and comparing it against the machine is the whole point | Pending |
+| 19 | The site key uploaded through the page reports the fingerprint `ssh-keygen -lf` prints for it, and `/etc/seapath/webui/ssh/id_site` is `0600` | | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
+| 20 | Scanning the inventory's machines reports fingerprints matching `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` read on each machine | The scan is over the network, and comparing it against the machine is the whole point | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, for the three other machines |
 | 21 | After accepting them, a check mode run of `seapath_setup_main.yaml` reaches all three machines and reports no unreachable host | **The one that says the interim path works.** Everything before it can pass with a cluster nobody can converge | Pending |
 | 22 | Removing the site key makes the same run fail on the two other machines, and only on them | A revocation that does not revoke is worse than no button | Pending |
-| 23 | The console opens from the node view, the prompt is the `ansible` account of this machine, and `hostname` in it answers the machine's name | The whole point: a pseudo terminal, a real sshd, and the key the self trust provisioned. The suite only ever spawns a fake. This is where `restrict` without `pty` shows up, as "PTY allocation request failed on channel 0" | Failed on the first attempt for exactly that reason, fixed by `pty` on the self relation. To re-run |
-| 24 | Resizing the browser window reflows the shell, meaning `stty size` in the console reports the new geometry | `TIOCSWINSZ` on the master and the `SIGWINCH` that follows it, which only a real `ssh` acts on | Pending |
-| 25 | `sudo -n sh -c id` answers `uid=0(root)` in the console, `sudo -n true` refuses, and the panel had already said which of the two works | The consequence the site has to accept before enabling this, said out loud rather than discovered | Pending |
+| 23 | The console opens from the node view, the prompt is the `ansible` account of this machine, and `hostname` in it answers the machine's name | The whole point: a pseudo terminal, a real sshd, and the key the self trust provisioned. The suite only ever spawns a fake. This is where `restrict` without `pty` shows up, as "PTY allocation request failed on channel 0" | Passed on the `ccv` cluster on 2026-12-25, 0.3.265. It had failed on the first attempt for exactly that reason, fixed by `pty` on the self relation |
+| 24 | Resizing the browser window reflows the shell, meaning `stty size` in the console reports the new geometry | `TIOCSWINSZ` on the master and the `SIGWINCH` that follows it, which only a real `ssh` acts on | Passed on the `ccv` cluster on 2026-12-25, 0.3.265: `stty size` went from 70 by 196 to 42 by 176 with the window |
+| 25 | `sudo -n sh -c id` answers `uid=0(root)` in the console, `sudo -n true` refuses, and the panel had already said which of the two works | The consequence the site has to accept before enabling this, said out loud rather than discovered | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on the four machines |
 | 26 | A run launched while a console is open is unaffected, and the console survives the run | The run holds a multiplexed connection open; the console must not join it or break it | Pending |
 | 27 | Leaving the console untouched for the idle timeout closes it, saying why, and the Reconnect button opens a new one | A timeout nobody sees firing is a timeout nobody trusts | Pending |
 | 28 | With `SEAPATH_WEBUI_CONSOLE_ENABLED=0`, the button is gone and the websocket refuses with `console_disabled` | A site that turns the shell off must find it off, endpoint included | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes, in Chrome and Firefox: no button, and the websocket closes with code 4409 after `console_disabled` |
@@ -145,7 +145,8 @@ says. On a substation hypervisor that is a safety property, not a cosmetic one.
 
 ### Result
 
-Checks 17, 18 and 28 passed on 2026-12-25. What is left needs a machine.
+Checks 17, 18 and 28 passed on 2026-12-25. Checks 1 to 4, 19, 20,
+23, 24 and 25 passed on the `ccv` cluster the same day.
 
 ## Real time
 
@@ -161,12 +162,12 @@ carrying production traffic the first time it is run.
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | On a converged hypervisor, the tuned check reads `seapath-rt-host` and marks it a conformance pass | `/etc/tuned/active_profile` reached through `/run/host/etc`, on a machine `configure_hypervisor` actually ran on | |
+| 1 | On a converged hypervisor, the tuned check reads `seapath-rt-host` and marks it a conformance pass | `/etc/tuned/active_profile` reached through `/run/host/etc`, on a machine `configure_hypervisor` actually ran on | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
 | 2 | On a machine with no `isolcpus` in the inventory, the same check is advice and reports no profile, without a red badge | The role gates the whole tuned block on that variable, so this is what an unconfigured machine legitimately looks like | |
 | 3 | Editing `isolcpus`, converging, and **not** rebooting leaves the isolation check reporting a mismatch that names the reboot | The kernel reads `isolcpus` at boot. This is the finding the page exists for and no fake can produce it | |
 | 4 | After the reboot, the same check passes with the observed and declared columns equal | | |
-| 5 | The preemption check reads `PREEMPT_RT` on a SEAPATH image | `/proc/version` of the real kernel, which is the one place the build flag appears | |
-| 6 | On a machine whose inventory carries `nics_affinity`, the NIC interrupt check reads the process bus interface on the declared CPU and marks it a conformance pass | A real NIC with real MSI vectors, and `configure_nic_irq_affinity` having actually run. The role applies the placement on link up, so bringing the interface down and up again must leave the check passing | |
+| 5 | The preemption check reads `PREEMPT_RT` on a SEAPATH image | `/proc/version` of the real kernel, which is the one place the build flag appears | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
+| 6 | On a machine whose inventory carries `nics_affinity`, the NIC interrupt check reads the process bus interface on the declared CPU and marks it a conformance pass | A real NIC with real MSI vectors, and `configure_nic_irq_affinity` having actually run. The role applies the placement on link up, so bringing the interface down and up again must leave the check passing | Passed on the `ccv` cluster on 2026-12-25, 0.3.265: the nine interrupts of the interface are on the declared CPU |
 | 6b | Declaring an interface on a CPU the kernel is not isolating is reported as such, naming the CPU, rather than as an absence | The reading describes only what reached an isolated CPU, so this is the one cause it cannot show and the check derives. A wrong CPU here is silent everywhere else | |
 | 7 | Hugepages are reported per NUMA node on a two socket machine | The fixture has one node; a starved second node is the case that costs a guest its start | |
 | 8 | Launching a measurement asks for confirmation naming the machines and saying what it runs, rather than what it writes | | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes, in Chrome and Firefox |
@@ -181,21 +182,22 @@ carrying production traffic the first time it is run.
 | 17 | That machine does not fail the run, and the other machines still return their results | `any_errors_fatal` is set, so one kernel refusing must not take down a run that has already loaded the others | |
 | 18 | An interruption the detector reports is absent from the `cyclictest` figures taken at the same time | The whole claim of the card: an SMI is invisible to the kernel and therefore to cyclictest. Needs a machine with real SMIs | |
 | 19 | While `hwlatdetect` runs, the guests on the machine feel it | Honesty about the cost. The detector holds interrupts off for the sampling width of every window, and the confirmation says so before the run | |
-| 20 | On a three node cluster, every node has a column and every column has twelve checks | The whole of D27. Each node answers from its own exporter, and only real machines have a real `/etc/tuned` and a real `/proc/irq` | |
+| 20 | On a three node cluster, every node has a column and every column has twelve checks | The whole of D27. Each node answers from its own exporter, and only real machines have a real `/etc/tuned` and a real `/proc/irq` | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, with four machines |
 | 21 | A node whose collector predates `seapath_rt_*` shows no rows and one sentence naming `seapath_alloc`, beside nodes that answered | A site pinned to an older collection is the ordinary state during an upgrade, and it must read as a node to upgrade rather than as ten failures | |
 | 22 | Editing `isolcpus` for **another** node, converging it and not rebooting it shows the mismatch on that node's column, from the machine the browser is on | The finding this reversal exists for. Before it, the mismatch was invisible from anywhere but that machine | |
-| 23 | Fetching `localhost:9100/metrics` on a converged hypervisor returns a `seapath_rt_` block carrying the tuned profile, the command line, the sysctls and the interrupt count | The exporter side, on a real machine, before believing anything the page says about it | |
+| 23 | Fetching `localhost:9100/metrics` on a converged hypervisor returns a `seapath_rt_` block carrying the tuned profile, the command line, the sysctls and the interrupt count | The exporter side, on a real machine, before believing anything the page says about it | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
 | 24 | The tuning columns and the pool grid come from one request per node: `tcpdump` or the exporter's own access log shows one GET per node per refresh | Two panels of the same reading must not double what a page refresh costs a hypervisor | |
-| 25 | On a cluster of four machines with 48 threads each, no value in the conformance view is cut, and the pool view holds every machine without scrolling | The layout of D28. A laptop cannot produce four real machines of that width, which is where the old three panel page was truncating everything | |
+| 25 | On a cluster of four machines with 48 threads each, no value in the conformance view is cut, and the pool view holds every machine without scrolling | The layout of D28. A laptop cannot produce four real machines of that width, which is where the old three panel page was truncating everything | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, in a window of 1920 by 1080 |
 | 26 | Each of the five tabs carries its own status and figure before it is opened, and switching between them asks no node for anything | The bar is the page's summary, and a view is a show and a hide. `tcpdump` on the exporter port answers the second half | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes, in Chrome and Firefox, on one machine: switching sent no request to the service |
-| 27 | The ACPI row reads the same on every column, and the same from every node's page | D36. Podman masks `/sys/firmware`, so the reading a container makes of itself differed from the one its own exporter published, and only a real container reproduces that | |
+| 27 | The ACPI row reads the same on every column, and the same from every node's page | D36. Podman masks `/sys/firmware`, so the reading a container makes of itself differed from the one its own exporter published, and only a real container reproduces that | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, from one node |
 | 28 | Stopping `node-exporter` on the node serving the page leaves that column answered from its own files, while the other columns fall back to their reason | The other half of D36. The fallback needs a real `/proc` and a real `/sys` under a real mask, which no fake provides | |
 | 29 | With the exporter stopped, a machine whose tuned profile comes from the distribution rather than from `configure_hypervisor` still reads as installed | The `/usr/lib/tuned` mount, on the fallback path. Only a real container, whose own `/usr` carries no tuned, distinguishes a mounted profile directory from a missing one | |
 | 30 | Choosing `packing` under one node of the CPU pool asks for confirmation naming that node, commits `seapath_alloc_strategy` on its entry, and runs `seapath_alloc` on it alone; `/etc/seapath/alloc.yaml` then reads `allocation_strategy: packing` there and nowhere else, and the next guest started on it fills both threads of a core | The template, the allocator reading the file at the next allocation, and a real pair of hyperthreads | |
 
 ### Result
 
-Checks 8 and 26 ran on a laptop on 2026-12-25. The rest needs machines. Checks
+Checks 8 and 26 ran on a laptop on 2026-12-25. Checks 1, 5,
+6, 20, 23, 25 and 27 passed on the `ccv` cluster the same day. Checks
 9 to 19 need `test_run_cyclictest.yaml` and `test_run_hwlatdetect.yaml` in the
 collection the image ships. Both are on the `seapathalloc` branch the
 Dockerfile builds from, so an image built after that branch moved has them; a
@@ -226,9 +228,9 @@ carries git at all, and the file the peer's own service reads afterwards.
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | `sudo -n /bin/sh -c 'exec git receive-pack "$0"' /etc/seapath/inventory` in the console of a peer starts and waits for input | The ISO's sudo rule is `NOPASSWD:EXEC:SETENV: /bin/sh`, and this is the exact line the push runs through it. The subcommand rather than the `git-receive-pack` binary: node3 answered "not found" for the dashed form with git installed | Pending |
+| 1 | `sudo -n /bin/sh -c 'exec git receive-pack "$0"' /etc/seapath/inventory` in the console of a peer starts and waits for input | The ISO's sudo rule is `NOPASSWD:EXEC:SETENV: /bin/sh`, and this is the exact line the push runs through it. The subcommand rather than the `git-receive-pack` binary: node3 answered "not found" for the dashed form with git installed | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on the three peers |
 | 2 | With no site key uploaded and no host key accepted, every machine reports unreachable with a sentence naming the reason, and the page still renders | Replication needs what a run needs, and a node that has neither must say so rather than hang | Pending |
-| 3 | After the trust exists, the page lists every other machine of the inventory with the commit it holds, and the guests of `VMs` are absent from it | A guest read as a machine is the mistake this list must not make | Pending |
+| 3 | After the trust exists, the page lists every other machine of the inventory with the commit it holds, and the guests of `VMs` are absent from it | A guest read as a machine is the mistake this list must not make | Passed on the `ccv` cluster on 2026-12-25, 0.3.265: the three peers were behind, each with the commit it held |
 | 4 | Replicating from node1 leaves `git -C /etc/seapath/inventory log` on node2 and node3 carrying the same commits, authors included | The audit trail is what travels, and only a real push proves the history arrives with it | Pending |
 | 5 | The file on the peer changed too, meaning `receive.denyCurrentBranch=updateInstead` did its work and the peer's own page shows the new inventory without a restart | A branch that moved without the worktree is a copy whose service reads the old file | Pending |
 | 6 | Editing the inventory on node2, then replicating from node1, is refused with node2 named, and node2 keeps its commit | The refusal is the whole safety of pushing a branch rather than copying a folder | Pending |
@@ -238,7 +240,7 @@ carries git at all, and the file the peer's own service reads afterwards.
 | 9b | A node with no `git` on its host, a Yocto observer typically, is replicated to through its own `seapath-webui` container, and `git -C /etc/seapath/inventory log` inside that container carries the commits | The fallback exists for a machine only a real deployment has. node3 answered "exec: git: not found" with the service running | Pending |
 | 9c | With that node's `seapath-webui` stopped, the same replication names it and says to start the service, rather than carrying the shell's own words | A message naming no machine and no fix is what this replaced | Pending |
 | 10 | Nothing else changed on any peer: `seapath_setup_main.yaml` from a conventional control machine still reports no change after a replication | **The acceptance criterion.** The push writes the inventory repository and nothing else | Pending |
-| 11 | On a node whose repository predates this version, `git -C /etc/seapath/inventory symbolic-ref HEAD` says `refs/heads/main` after a restart, and `git log` still has its commits | The repair only matters on a repository nobody made here. Failed on ccv-admin, which sat on `master` and took a push into a branch it did not serve | Pending |
+| 11 | On a node whose repository predates this version, `git -C /etc/seapath/inventory symbolic-ref HEAD` says `refs/heads/main` after a restart, and `git log` still has its commits | The repair only matters on a repository nobody made here. Failed on ccv-admin, which sat on `master` and took a push into a branch it did not serve | Failed on the `ccv` cluster on 2026-12-25, 0.3.265, on three machines: a `main` left by an early push kept the name, and they stayed on `master`. Corrected since, and to be read again on the version that carries it |
 | 12 | A machine that still serves another branch is reported as such rather than as updated, and its files are checked to be unchanged | The failure that shipped once: the page said up to date while three inventories were empty | Pending |
 | 13 | A file placed by hand on a peer, where the inventory carries one of the same name, stops an ordinary push with the file named and is still there afterwards | Git refuses even when the two are byte for byte identical | Pending |
 | 14 | With **Force** ticked, that same peer is overwritten: the file matches this node's, its branch is this node's commit, and the journal carries one `inventory.replicated.forced` line naming the machines | The case ccv-admin hit, where an uncommitted `inventories/` stopped every replication. It runs through hooks the peer installed at its own start | Pending |
@@ -246,7 +248,8 @@ carries git at all, and the file the peer's own service reads afterwards.
 
 ### Result
 
-Not yet run. It needs the trust of [cluster-join.md](cluster-join.md), which
+Checks 1 and 3 passed on the `ccv` cluster on 2026-12-25, and 11 failed. The
+rest needs the trust of [cluster-join.md](cluster-join.md), which
 in the interim means the site key uploaded on the node that replicates.
 
 ## Cluster
@@ -262,8 +265,8 @@ has to leave the cluster exactly as it found it.
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | On a converged cluster, `curl localhost:9664/metrics` returns `ha_cluster_pacemaker_nodes` on every member | The exporter side, on a real machine, before believing anything the page says about it. `configure_ha` is what deploys it | |
-| 2 | Every member of the cluster has a row, with the coordinator tagged, and the page names the node its reading came from | Only a real cluster elects a DC | |
+| 1 | On a converged cluster, `curl localhost:9664/metrics` returns `ha_cluster_pacemaker_nodes` on every member | The exporter side, on a real machine, before believing anything the page says about it. `configure_ha` is what deploys it | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
+| 2 | Every member of the cluster has a row, with the coordinator tagged, and the page names the node its reading came from | Only a real cluster elects a DC | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
 | 3 | Putting one node in standby with `crm node standby` shows that node as `standby` and still online, and the Membership tab turns amber rather than red | A deliberate operator action must never read as a fault | |
 | 4 | Stopping `corosync` on one member of three leaves the cluster quorate, marks that member unclean or offline, and turns the tab red | The distinction the page is for. Two members losing each other is the case an operator opens it in | |
 | 5 | Stopping two of three shows the surviving node reporting no quorum, from the browser pointed at it | The reading is then the survivor's rather than the coordinator's, and `from_dc` must say so on screen | |
@@ -272,7 +275,7 @@ has to leave the cluster exactly as it found it.
 | 8 | A resource Pacemaker will not start anywhere reports `INFINITY` rather than a broken page | Pacemaker's INFINITY reaches the exporter as `+Inf`, which JSON cannot carry. The reader is tested; only a real cluster proves the exporter writes what the test assumes | |
 | 9 | A cloned resource running on three members has three rows, one per node | | |
 | 10 | Clearing the failure with `crm resource cleanup` on the machine is reflected on the next page load | The fix is on the machine, which is the boundary this page keeps | |
-| 11 | On a cluster with Ceph, the Storage tab reports the same health, capacity and daemon counts as `ceph -s` on the machine, figure for figure | The one comparison that says the reading is right. Binary units on both sides | |
+| 11 | On a cluster with Ceph, the Storage tab reports the same health, capacity and daemon counts as `ceph -s` on the machine, figure for figure | The one comparison that says the reading is right. Binary units on both sides | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
 | 12 | Stopping one OSD shows it down and out with its host and device class, and lists `OSD_DOWN` among the messages Ceph itself raises | `ceph_health_detail` is published from Pacific on. A cluster older than that answers the health alone, which is check 13 | |
 | 13 | On a Ceph release too old to publish `ceph_health_detail`, the health is still reported and the page claims nothing about why | Degrading rather than blanking is the behaviour, and only an old cluster proves it | |
 | 14 | Failing the active manager over with `ceph mgr fail` leaves the Storage tab answering, from the new manager, with no configuration change | The reason every machine is asked instead of one | |
@@ -280,7 +283,7 @@ has to leave the cluster exactly as it found it.
 | 16 | With one member powered off, the Membership tab lists it as unreachable with the reason, and the members that answered are still drawn | A cluster half built, or half up, is the ordinary state | |
 | 17 | The page costs at most one GET per machine per exporter per load: the exporters' access logs, or `tcpdump`, answer it | Three readings on one page must not multiply what opening it costs a hypervisor | |
 | 18 | A viewer can open the page and read all three tabs | The role an operator on call is likely to have | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes, in Chrome and Firefox |
-| 19 | Nothing changed on any machine from *reading*: with no button pressed, `crm configure show` and `ceph config dump` are identical before and after a session on this page, and `seapath_setup_main.yaml` from a conventional control machine still reports no change | **The acceptance criterion.** A monitoring page that configured something would be the worst kind of bug here. The acts the page offers are in the Placement section below, each one a run in the history | |
+| 19 | Nothing changed on any machine from *reading*: with no button pressed, `crm configure show` and `ceph config dump` are identical before and after a session on this page, and `seapath_setup_main.yaml` from a conventional control machine still reports no change | **The acceptance criterion.** A monitoring page that configured something would be the worst kind of bug here. The acts the page offers are in the Placement section below, each one a run in the history | First half passed on the `ccv` cluster on 2026-12-25, 0.3.265: `crm configure show` and `ceph config dump` are byte for byte the same after an afternoon of reading every page |
 | 20 | On a resource with a failure count, **Refresh** launches a run whose one task is `crm resource refresh <resource>`, and `crm_mon` on the machine reports the count cleared afterwards | The button exists for a state only a real cluster reaches. `crm resource fail` stages it | Pending |
 | 21 | Refreshing a resource that is running leaves it running, on the same node, and the guests on that machine are undisturbed | The whole reason this is offered rather than a stop and a start | Pending |
 | 22 | After 20, `crm configure show` is identical before and after: the refresh cleared history and changed no configuration | What makes this act belong on a page that configures nothing | Pending |
@@ -290,7 +293,8 @@ has to leave the cluster exactly as it found it.
 
 ### Result
 
-Checks 18 and 23 ran on a laptop on 2026-12-25. Checks 1 to 10 need a real
+Checks 18 and 23 ran on a laptop on 2026-12-25. Checks 1, 2
+and 11 passed on the `ccv` cluster the same day. Checks 3 to 10 need a real
 Pacemaker cluster with `ha_cluster_exporter` deployed, which is `configure_ha`
 on a collection that carries it. Checks 11 to 15 need Ceph, and check 13 needs
 a cluster older than Pacific, which is worth staging only if a site runs one.
@@ -314,7 +318,7 @@ it, and the guests are what an operator watches while it happens.
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | On a guest deployed with `preferred_host`, `crm configure show` names a `seapath-preferred-<guest>` constraint on that node | The premise of the whole design, read off a real deployment rather than off the `vm_manager` source | Pending |
+| 1 | On a guest deployed with `preferred_host`, `crm configure show` names a `seapath-preferred-<guest>` constraint on that node | The premise of the whole design, read off a real deployment rather than off the `vm_manager` source | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on four guests |
 | 2 | **Move** on that guest, then a second one to another node, each launch a run whose first act on the CIB is `crm resource move <guest> <node>` or the ban check 18 describes, and afterwards `crm configure show` names one `cli-prefer-<guest>`, on the last node chosen | The second move replaces the first one's constraint rather than doubling it, which only the real crmsh proves | Pending |
 | 3 | With `live_migration` on the guest's image, check 2 leaves the guest running throughout: `virsh list` on both machines, and a ping to the guest, show a migration rather than a stop and a start | What the confirmation promises. A guest under a substation function must not be stopped by a button that said it would not | Pending |
 | 4 | Without `live_migration`, check 2 stops the guest on one machine and starts it on the other, and the confirmation had said so | The other half of the same promise | Pending |
@@ -335,7 +339,8 @@ it, and the guests are what an operator watches while it happens.
 
 ### Result
 
-Check 15 ran on a laptop on 2026-12-25. Every other one needs a converged
+Check 15 ran on a laptop on 2026-12-25. Check 1 passed on
+the `ccv` cluster the same day. Every other one needs a converged
 cluster with guests, and checks 3 and 4 need two guests differing only in
 `live_migration` so the two costs can be watched side by side.
 
@@ -360,11 +365,11 @@ a machine quietly missing files.
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | On a converged machine, `curl localhost:9100/metrics \| grep node_systemd_unit_state` returns one series per state for the site's quadlet units | The collector has to be enabled and its unit filter has to include those units. Everything on the page rests on this | Pending |
-| 2 | A quadlet the inventory uploads shows `active` on the machines where `systemctl is-active <unit>` says active, and the same start time | The parser against a real collector, unit by unit | Pending |
+| 1 | On a converged machine, `curl localhost:9100/metrics \| grep node_systemd_unit_state` returns one series per state for the site's quadlet units | The collector has to be enabled and its unit filter has to include those units. Everything on the page rests on this | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
+| 2 | A quadlet the inventory uploads shows `active` on the machines where `systemctl is-active <unit>` says active, and the same start time | The parser against a real collector, unit by unit | State passed on the `ccv` cluster on 2026-12-25, 0.3.265. The start time is empty: `node_exporter` publishes it only with `--collector.systemd.enable-start-time-metrics`, which `deploy_prometheus_exporters` has to set |
 | 3 | A machine whose `node_exporter` runs without the systemd collector is named as such, and the rest of the page still renders | Only a real exporter proves the difference between "no collector" and "no answer" | Pending |
 | 4 | A container declared in the inventory and never converged shows "no unit yet" rather than stopped | The machine has never received the file, and calling it stopped would call it deployed | Pending |
-| 5 | On a cluster, a quadlet handed to Pacemaker shows one row, its resource, and the node the cluster placed it on, matching `crm_mon` | The resource is matched on the unit rather than on the resource id | Pending |
+| 5 | On a cluster, a quadlet handed to Pacemaker shows one row, its resource, and the node the cluster placed it on, matching `crm_mon` | The resource is matched on the unit rather than on the resource id | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
 | 6 | Declaring a container on the group the site's `upload_extra_files_upload_files` already sits on appends one entry, and `git diff` on the repository touches those lines alone | The write against a real hand written inventory, which is the case `fidelity` exists for | Passed on a laptop on 2026-12-25 with `tests/golden/adopted-cluster.yaml` and the correction 0.3.266 carries: three lines added, none removed, the comments of the list in place. On 0.3.265 the whole list was written again, and a comment inside it was lost |
 | 7 | After 6, `ansible-inventory --list` on the exported repository gives every machine the full list, the site's entries included | **The check that catches the whole class of failure this page could cause.** Ansible replaces a variable rather than merging it | Passed on a laptop on 2026-12-25 with `tests/golden/adopted-cluster.yaml` and ansible-core 2.21.5: each machine has the two entries of the site and the new one, and no other variable moved |
 | 8 | Declaring on a scope the machines do not read that variable from is refused, and the message names where they do read it | The refusal is the feature; a real inventory is where the two places differ | Passed on a laptop on 2026-12-25 with `tests/golden/adopted-cluster.yaml`: `node1`, `mons`, `hypervisors` and `cluster_machines` are refused, each naming `all` |
@@ -380,7 +385,8 @@ a machine quietly missing files.
 
 ### Result
 
-Checks 6, 7, 8 and 14 passed on a laptop on 2026-12-25. Checks 1 to
+Checks 6, 7, 8 and 14 passed on a laptop on 2026-12-25. Checks 1 and
+5 passed on the `ccv` cluster the same day, and 2 for its state. Checks 3 and
 4 need a machine running the collection that ships
 `deploy_prometheus_exporters` with the systemd collector on; 5, 10 and 11 need
 a Pacemaker cluster; 6 to 8 need a site inventory that keeps its upload list on
@@ -403,14 +409,14 @@ checklist below is what remains, on the machines themselves.
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | Pinning a version on a cluster whose inventory carries the variable on a group produces one commit, whose diff moves the group's tag and removes the host lines | The file is the site's, with its comments, its blank lines and its variables this service never models | Pending |
+| 1 | Pinning a version on a cluster whose inventory carries the variable on a group produces one commit, whose diff moves the group's tag and removes the host lines | The file is the site's, with its comments, its blank lines and its variables this service never models | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on the commit an earlier pin left: one line moved, and there was no host line to remove |
 | 2 | `ansible-inventory --list` on the committed file gives every machine the new reference, and gives the guests what it gave them before | The resolver agrees with Ansible on the fixtures, and this is the file that matters | Passed on 2026-12-25 on the commit that pinned 0.3.265 on the `ccv` cluster, read from its exported repository with ansible-core 2.21.5: the four machines have the new reference, and nothing else moved on any of the eleven hosts it lists |
 | 3 | The apply that follows replaces the service on all four machines, and each one then reports the pinned version as the one answering | The run reaches the machines over SSH, and the last of them is the one recording the run | Pending |
 | 4 | An inventory this service seeded, with the variable on the machine and no group carrying it, is still pinned on the machine | The seed path, which is what a freshly installed node has | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes: one line changed, on the machine |
 
 ### Result
 
-Checks 2 and 4 passed on 2026-12-25.
+Checks 1, 2 and 4 passed on 2026-12-25.
 
 ## Response headers
 
@@ -429,11 +435,12 @@ because the policy blocked the script that fills it. See
 | 4 | Signing out and back in leaves no page blank | The nonce is new on every response, so a document served with a stale one would be silently inert | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes, in Chrome and Firefox |
 | 5 | On a browser that has already visited another node, the certificate warning of a fresh node is still a click the operator can accept | The decision to send no HSTS, visible only against a real self signed certificate | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes, in Chrome: two clicks |
 | 6 | `/api/v1/docs` renders on a laptop with a route to the internet | The one path allowed a CDN, and the check that the exception is still needed | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes, in Chrome and Firefox |
-| 7 | `curl -ksI https://<node>:8006/` shows the policy, `nosniff`, `DENY`, `no-referrer`, and no `Strict-Transport-Security` | The headers as the machine actually serves them, past uvicorn and any proxy in front | Pending |
+| 7 | `curl -ksI https://<node>:8006/` shows the policy, `nosniff`, `DENY`, `no-referrer`, and no `Strict-Transport-Security` | The headers as the machine actually serves them, past uvicorn and any proxy in front | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, with a `GET`: `-I` sends a `HEAD`, which the service answers with 405 and the same headers |
 
 ### Result
 
-Checks 1 to 6 passed on a laptop on 2026-12-25. Check 7 needs a machine.
+Checks 1 to 6 passed on a laptop on 2026-12-25. Check 7 passed
+on the `ccv` cluster the same day.
 
 ## The scope of a run
 
@@ -471,7 +478,7 @@ at all, which is an SSH connection into a VM, `sudo`, `rt-tests` and a real
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | A guest carrying an `ansible_host`, this node's key in its own account and `rt-tests` installed is offered on the Guest latency panel, and a guest carrying none of it is not | The reading of a real inventory against a real guest an operator prepared | Pending |
+| 1 | A guest carrying an `ansible_host`, this node's key in its own account and `rt-tests` installed is offered on the Guest latency panel, and a guest carrying none of it is not | The reading of a real inventory against a real guest an operator prepared | Passed on the `ccv` cluster on 2026-12-25, 0.3.265: the four guests with an address are offered and the ten others are not |
 | 2 | The run reaches the guest, `cyclictest` runs inside it and the histogram comes back named after the guest | The SSH path into a VM, `become` in the guest, and the role's `fetch` from it | Pending |
 | 3 | The guest figure is worse than the machine figure taken under the same inventory commit, and the difference is stable across two runs | The number itself, which is the whole point and which no fake produces | Pending |
 | 4 | The application in the guest is visibly disturbed while the measurement runs, as the confirmation says | What the measuring threads do to the guest's own real time threads | Pending |
@@ -481,7 +488,7 @@ at all, which is an SSH connection into a VM, `sudo`, `rt-tests` and a real
 
 ### Result
 
-Not yet run.
+Check 1 passed on the `ccv` cluster on 2026-12-25.
 
 ## The run watched over the page that launched it
 
@@ -544,14 +551,16 @@ answering over the administration network, and one of them switched off.
 | 2 | With one node switched off, those pages still draw, name the machine that did not answer, and pay its timeout once per page rather than once per panel | The timeout is the expensive case, and only a machine that is really off produces it | Pending |
 | 3 | The reread control on a panel reaches the machines: switch a resource off through `crm` on a member and the panel shows it on the next press | A cluster whose state changes behind the service | Pending |
 | 4 | The automatic reading, on for ten minutes on the Cluster page, shows a failover within one period of it happening | Same, over a real failover | Pending |
-| 5 | `git log` on the inventory repository after an hour of use shows exactly the commits the operator made, and `git fsck` is clean | The commit hash is read out of `.git` now rather than by running git, and a repository on a real node has been gc'd, pushed to and pulled from | Pending |
+| 5 | `git log` on the inventory repository after an hour of use shows exactly the commits the operator made, and `git fsck` is clean | The commit hash is read out of `.git` now rather than by running git, and a repository on a real node has been gc'd, pushed to and pulled from | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, over 1259 commits |
 | 6 | An inventory whose branch git has packed, and one left on a detached HEAD by hand, both still show their commit on every panel | `git gc` on a repository with real history, and an operator working in it on the node | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes: after `git gc` and `git pack-refs --all`, then on a detached HEAD, the eight readings that carry a commit all named the right one |
 | 7 | Uploading a file the inventory names clears the warning that it is missing, on the next reading of the Inventory page | The scan is the part of a reading that is deliberately not kept, and this is what it is not kept for | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes |
-| 8 | `top` during a minute of navigation shows this service staying inside its `CPUQuota` on the housekeeping CPUs, with the real time guests untouched | The whole point of the change, measurable only where the guests are real | Pending |
+| 8 | `top` during a minute of navigation shows this service staying inside its `CPUQuota` on the housekeeping CPUs, with the real time guests untouched | The whole point of the change, measurable only where the guests are real | Failed on the `ccv` cluster on 2026-12-25, 0.3.265: inside its quota, and stopped by it in two periods out of three. Corrected since ([D85](decisions.md#d85)), and to be measured again |
+| 9 | With the Usage page open and an operator going from page to page, `nr_throttled` of the unit's `cpu.stat` stays under one period in ten, and the readings of the recorder are five seconds apart | The cost on the CPUs of a real hypervisor, where the readings had drifted to 6.4 seconds | Pending |
 
 ### Result
 
-Checks 6 and 7 passed on a laptop on 2026-12-25. The others need machines.
+Checks 6 and 7 passed on a laptop on 2026-12-25. Check 5 passed
+on the `ccv` cluster the same day, and 8 failed. The others need machines.
 
 ## Moving between the tabs
 
@@ -592,7 +601,7 @@ is still going while the page is open.
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | Opening the Runs page on a node with a real history draws it at once and asks for the history once, checked in the network panel | The count is the whole of the fix, and it is read where the defect was found | Pending |
+| 1 | Opening the Runs page on a node with a real history draws it at once and asks for the history once, checked in the network panel | The count is the whole of the fix, and it is read where the defect was found | Passed on the `ccv` cluster on 2026-12-25, 0.3.265: one request for the history |
 | 2 | A run launched from another page, watched to its end in the window over that page, shows its final state in the Runs list without the page being loaded again | The list is read again exactly when a run ends under the page | Pending |
 | 3 | Opening the Runs page while a run is going shows the stream live, and the row's badge turns to its final state when it ends | The one case where reading the record and the list again is right | Pending |
 | 4 | The log of a commissioning run is still complete on `GET /runs/{id}` and in the download, with every task duration | The list carries less now, and the run's own record must carry everything it did | Pending |
@@ -603,7 +612,8 @@ is still going while the page is open.
 
 ### Result
 
-Checks 6 and 8 passed on a laptop on 2026-12-25.
+Checks 6 and 8 passed on a laptop on 2026-12-25, and check 1 on the
+`ccv` cluster the same day.
 
 ## A guest seeded with cloud-init
 
@@ -655,10 +665,10 @@ console a terminal for the keys it offers. See [D51](decisions.md#d51).
 |---|---|---|---|
 | 1 | From this node, the console's ssh command line, run as root with the service's keys and `known_hosts`, allocates a terminal on a peer reached with the site key | The site key's line on a peer is the ISO's, and its options decide whether `pty` survives | Passed on ccv1 on 2026-09-15: `tty` answered `/dev/pts/2` on ccv2, and the site key line carries no option |
 | 2 | The same command line allocates a terminal in a guest reached with this node's key through its seed, at the address a run recorded a key for | The seed's line in a real guest | Passed on ccv1 on 2026-09-15: `tty` answered `/dev/pts/0` in debian13c1 at 10.132.159.212 |
-| 3 | The node page lists every machine and addressed guest, and a console opened on a peer from it prompts as `ansible` on that peer, `hostname` answering its name | The whole path through the websocket, from the container's network namespace | Pending |
+| 3 | The node page lists every machine and addressed guest, and a console opened on a peer from it prompts as `ansible` on that peer, `hostname` answering its name | The whole path through the websocket, from the container's network namespace | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
 | 4 | The VMs page offers **Console** on a guest whose key is recorded, and the shell it opens is inside that guest | | Pending |
-| 5 | A machine whose host key was never accepted is listed disabled, and a websocket opened on it by hand refuses with `host_key_unknown` without any ssh in the journal | Strict host keys against the real file the startup writes | Pending |
-| 6 | The journal line of each console names the inventory entry and its address | The audit trail, read where an operator reads it | Pending |
+| 5 | A machine whose host key was never accepted is listed disabled, and a websocket opened on it by hand refuses with `host_key_unknown` without any ssh in the journal | Strict host keys against the real file the startup writes | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
+| 6 | The journal line of each console names the inventory entry and its address | The audit trail, read where an operator reads it | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
 
 ### Result
 
@@ -689,7 +699,7 @@ port. See [D52](decisions.md#d52).
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | The XML window of a standalone guest on ccvadmin opens with the domain `virsh dumpxml --inactive` prints there | The `sudo` rule, `virsh` and the SSH path together | Pending |
+| 1 | The XML window of a standalone guest on ccvadmin opens with the domain `virsh dumpxml --inactive` prints there | The `sudo` rule, `virsh` and the SSH path together | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, byte for byte |
 | 2 | An edited `<vcpu>` saved with "Apply and restart" is one run that defines the domain, shuts the guest down, and starts it with the new count, which `virsh dumpxml` then shows | `community.libvirt.virt define` over a domain that exists, and libvirt applying it at the start the same run makes | Pending |
 | 3 | Saved with "Apply at its next start", the run defines the domain and leaves the guest running; closing the run window mid run changes nothing about it | The run going on without anybody watching | Pending |
 | 4 | On a guest that ignores ACPI, the restart is forced off after two minutes and started, and the run succeeds; the same guest stopped from the VM page is forced off the same way | The `until` on `command: status`, `ignore_errors` and `destroyed` against a real guest | Pending |
@@ -738,7 +748,7 @@ a real backup server behind it. See [D53](decisions.md#d53).
 | 8 | After the restore, `rbd image-meta list` on the guest's image carries the keys the backup saved, and the Pacemaker resource is back with the placement its metadata declares | The restore of the metadata, which is what makes a restored guest the guest it was | Pending |
 | 9 | A member whose root account has no trust to the backup server fails the run on its first task with ssh's own message | The trust this service neither holds nor installs | Pending |
 | 10 | Exporting the inventory and running the same playbooks from a conventional control machine reports no change on any machine | The acceptance criterion, against the seven variables this page writes | Pending |
-| 11 | On a machine whose `/etc/backup-restore.conf` the menu had filled, the Settings form opens with those seven values already in it, and the page names any that differ from the inventory | The file as a real site left it, against a parser held only against written fixtures | Pending |
+| 11 | On a machine whose `/etc/backup-restore.conf` the menu had filled, the Settings form opens with those seven values already in it, and the page names any that differ from the inventory | The file as a real site left it, against a parser held only against written fixtures | Passed on the `ccv` cluster on 2026-12-25, 0.3.265: the one value that differs is named |
 | 12 | After committing them, a convergence renders `/etc/backup-restore.conf` on **every** member from the inventory, and `backup-restore.sh` on each machine shows those values in its settings menu | The role's template landing on machines nobody is looking at, which is the half this service cannot do by itself | Pending |
 | 13 | On a site that sets none of the seven, the same convergence leaves `/etc/backup-restore.conf` exactly as it was | The compatibility guard, against a file the role has been touching for two years | Pending |
 | 14 | **Measure it** on a real pool answers in about the time `rbd du` of the selected images takes at the member's shell, and the figure is close to what check 1 transferred | `rbd ls` and `rbd du` per image over SSH on a real member. The first cluster this met timed out at ten seconds, which moved it behind a button, and then took a minute from the container's half CPU, which moved it to the member | Pending |
@@ -746,7 +756,8 @@ a real backup server behind it. See [D53](decisions.md#d53).
 
 ### Result
 
-Pending. Nothing in this section has run on hardware yet.
+Check 11 passed on the `ccv` cluster on 2026-12-25. The others need a backup to
+be made.
 
 ## Updating the machine serving the page
 
@@ -788,14 +799,14 @@ own container, which is where the trust and the addresses are real.
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | Each scope returns entries from every member, and the table interleaves the three machines by time | The journal of a machine that has been running, and clocks held by PTP | Pending |
-| 2 | The reading goes out over the administration address and is not refused by `from=` in `authorized_keys` | The restriction the trust writes, which no fake enforces | Pending |
+| 1 | Each scope returns entries from every member, and the table interleaves the three machines by time | The journal of a machine that has been running, and clocks held by PTP | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
+| 2 | The reading goes out over the administration address and is not refused by `from=` in `authorized_keys` | The restriction the trust writes, which no fake enforces | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on the four machines |
 | 3 | A member that is powered off is named in the page with its reason, while the other two are drawn | An `ssh` that reaches nothing, against its `ConnectTimeout` | Pending |
 | 4 | A pattern carrying a quote, a dollar and a semicolon matches nothing and runs nothing on the far end | The two shells the command crosses | Done, on `ccv2`: the pattern reached `journalctl` whole and exited 1 |
 | 5 | `sudo -n /bin/sh -c` reaches the journal on a machine where the `ansible` account is in neither `adm` nor `systemd-journal` | The sudoers rule the ISO grants, which D62 and D63 both rest on | Done, on `ccv2` |
 | 6 | A line `systemd` wrote about a unit is labelled with that unit rather than with `init.scope` | Only a real `systemd` sets `UNIT` beside `_SYSTEMD_UNIT` | Done: verified on a real node shutdown on `ccv1` |
 | 7 | The whole reading of a three node cluster is under half a second | The machines, the network and a journal of real size | Done: 417 ms for three machines, 600 entries, on a 517 MB journal |
-| 8 | From the VMs page, a guest's link opens the journal narrowed to it; from a run, the link opens the window that run occupied on the machines it was aimed at | The links against a real inventory and a real run | Pending |
+| 8 | From the VMs page, a guest's link opens the journal narrowed to it; from a run, the link opens the window that run occupied on the machines it was aimed at | The links against a real inventory and a real run | Passed on the `ccv` cluster on 2026-12-25, 0.3.265 |
 | 9 | A viewer reads the page, and raising `SEAPATH_WEBUI_LOGS_MIN_ROLE` takes it away from them | The setting on a running service | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes, in Chrome and Firefox. The tab stays, and the page says the role it needs |
 
 ### Result
@@ -803,7 +814,8 @@ own container, which is where the trust and the addresses are real.
 Partly run, on the `ccv` cluster, 2026-09-20. Checks 4 to 7 passed against the
 real machines, by generating the commands from this code and running them over
 the trust the node already holds. Check 9 passed on a laptop on
-2026-12-25. The rest waits for an image carrying this version.
+2026-12-25. Checks 1, 2
+and 8 passed on the `ccv` cluster the same day, and check 3 is left.
 
 ## Usage
 
@@ -817,16 +829,16 @@ metrics proxy by the recorder in the service's container. See [D67](decisions.md
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | Each machine of the cluster has a tab, and the three exporters of each answer through its metrics proxy, `podman_exporter` included | The proxy's paths and its certificate, on a machine that serves nothing else | Pending |
-| 2 | The CPU a guest is drawn with agrees with `virsh domstats --cpu-total` taken twice over the same interval, and a container's with `podman stats` | Real counters, divided by a real interval | Pending |
-| 3 | The housekeeping and isolated percentages agree with `mpstat -P ALL 5` on the same CPUs | The machine's own clock against the one the page divides by | Pending |
-| 4 | The network band agrees with `sar -n DEV 5` summed over the physical ports, and a team or bridge over them is not counted twice | The `addr_assign_type` of real ports, teams and bridges | Pending |
+| 1 | Each machine of the cluster has a tab, and the three exporters of each answer through its metrics proxy, `podman_exporter` included | The proxy's paths and its certificate, on a machine that serves nothing else | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on the four machines |
+| 2 | The CPU a guest is drawn with agrees with `virsh domstats --cpu-total` taken twice over the same interval, and a container's with `podman stats` | Real counters, divided by a real interval | Passed on the `ccv` cluster on 2026-12-25, 0.3.265: seven guests within a twentieth of a CPU of `virsh domstats`, and a container within one point of `podman stats` |
+| 3 | The housekeeping and isolated percentages agree with `mpstat -P ALL 5` on the same CPUs | The machine's own clock against the one the page divides by | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on three machines, within a tenth of a CPU |
+| 4 | The network band agrees with `sar -n DEV 5` summed over the physical ports, and a team or bridge over them is not counted twice | The `addr_assign_type` of real ports, teams and bridges | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, on two machines carrying traffic, within a few percent over ten seconds |
 | 5 | A guest started again during the window leaves one gap in its band and resumes, with no spike | A counter that really resets | Pending |
 | 6 | A tab switched away for two minutes finds the charts whole on its return, and fifteen minutes after the last page was closed the service stops reading the exporters | The recorder's thread against real time, and the exporters' own logs | Pending |
 
 ### Result
 
-Pending an image carrying this version.
+Checks 1 to 4 passed on the `ccv` cluster on 2026-12-25.
 
 ## Growing the RBD image of a container workload
 
@@ -839,7 +851,7 @@ workload running. See [D78](decisions.md#d78).
 
 | # | Check | Why it cannot be tested against a fake | Result |
 |---|---|---|---|
-| 1 | The Containers page shows under a running workload its entry's size and how full `/mnt/rbd/<name>` is, matching `df -B1` on the node running it | node_exporter's reading of a real RBD mount | Pending |
+| 1 | The Containers page shows under a running workload its entry's size and how full `/mnt/rbd/<name>` is, matching `df -B1` on the node running it | node_exporter's reading of a real RBD mount | Passed on the `ccv` cluster on 2026-12-25, 0.3.265, byte for byte on fourteen workloads |
 | 2 | Grow from 1G to 2G, the workload running: `rbd info` says 2 GiB, `df` on its node about 2 GiB, the workload never restarted (`crm_mon` fail count and `systemctl show -p ActiveEnterTimestamp` unchanged) | `rbd resize` and an online `resize2fs` under a running container | Pending |
 | 3 | Grow a stopped workload, then start it: the run says it found no mount, and the filesystem is 2 GiB once it starts on any member | `seapath-rbd-mount` growing the filesystem at mount | Pending |
 | 4 | An entry made smaller by hand stops the run for that workload with the role's message, the image untouched | The role's refusal, before anything changes | Pending |
@@ -847,7 +859,7 @@ workload running. See [D78](decisions.md#d78).
 
 ### Result
 
-Pending an image carrying this version, and a collection carrying the growth.
+Check 1 passed on the `ccv` cluster on 2026-12-25. The others need a growth.
 
 ## One run at a time from any node
 
