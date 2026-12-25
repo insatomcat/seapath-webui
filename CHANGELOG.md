@@ -19,6 +19,10 @@ Dates are the date of the release commit. The milestones these versions belong
 to are described in [README.md](README.md), and what remains to be checked on
 real hardware is in [docs/validation.md](docs/validation.md).
 
+## 0.3.270 - 2026-12-25
+
+- feat: bound the memory of the service at 3 GB
+
 ## 0.3.269 - 2026-12-25
 
 - feat: say when an update needs a second apply
