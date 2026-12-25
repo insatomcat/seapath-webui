@@ -19,6 +19,11 @@ Dates are the date of the release commit. The milestones these versions belong
 to are described in [README.md](README.md), and what remains to be checked on
 real hardware is in [docs/validation.md](docs/validation.md).
 
+## 0.3.268 - 2026-12-25
+
+- fix: cancelling a run stops it, and the page says when it did not
+- docs: record the four checks read again on 0.3.267
+
 ## 0.3.267 - 2026-12-25
 
 - perf: read the inventory without looking for its files
