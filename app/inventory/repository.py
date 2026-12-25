@@ -315,8 +315,36 @@ class InventoryRepository:
         except FileNotFoundError:
             return ""
 
+    def _commit_hash(self, name: str) -> str:
+        """The hash of the commit a caller names, or a refusal.
+
+        Every name that comes from outside goes through here before another
+        git command sees it, because git reads far more than commits in that
+        place: `--output=<path>` writes a file, and two paths, one of them
+        outside the working tree, are compared and their content printed. This
+        service runs as root beside its own private keys, and the diff is
+        answered to a viewer. What leaves here is hexadecimal or nothing.
+        """
+        refused = f"{name!r} is not a commit of this inventory."
+        if "\0" in name:
+            # No argument of a command can carry one.
+            raise RepositoryError(refused)
+        try:
+            found = self._git(
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "--end-of-options",
+                f"{name}^{{commit}}",
+            ).strip()
+        except RepositoryError as error:
+            raise RepositoryError(refused) from error
+        if not _is_hash(found):
+            raise RepositoryError(refused)
+        return found
+
     def read_at(self, commit: str) -> str:
-        return self._git("show", f"{commit}:{INVENTORY_FILENAME}")
+        return self._git("show", f"{self._commit_hash(commit)}:{INVENTORY_FILENAME}")
 
     def history(self, limit: int = 50) -> list[Commit]:
         try:
@@ -360,11 +388,10 @@ class InventoryRepository:
         convergence pushes, and a history that showed only `inventory.yaml`
         would not say so.
         """
-        if from_ref and to_ref:
-            return self._git("diff", from_ref, to_ref)
-        if from_ref:
-            return self._git("diff", from_ref)
-        return self._git("diff", "HEAD")
+        named = [self._commit_hash(ref) for ref in (from_ref, to_ref) if ref]
+        if not from_ref:
+            named = ["HEAD"]
+        return self._git("diff", *named, "--")
 
     def diff_against(self, candidate: str) -> str:
         """What committing this content would change, without writing it.
@@ -542,6 +569,7 @@ class InventoryRepository:
 
     def revert(self, commit: str, author: str) -> Commit:
         """Create a revert commit. It is not applied: that is a separate act."""
+        reverted = self._commit_hash(commit)
         self._git(
             "-c",
             f"user.name={author}",
@@ -549,7 +577,7 @@ class InventoryRepository:
             f"user.email={author}@{_COMMITTER_NAME}",
             "revert",
             "--no-edit",
-            commit,
+            reverted,
         )
         return self.history(limit=1)[0]
 

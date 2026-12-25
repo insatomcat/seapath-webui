@@ -121,7 +121,7 @@ The heart of the API. See [inventory.md](inventory.md).
 | PUT | `/inventory` | Replace the inventory, `If-Match` on the commit hash, validated then committed |
 | PATCH | `/inventory/hosts/{name}` | Change one host's variables, for a client that has values rather than a file |
 | POST | `/inventory/validate` | Validate a candidate without committing, returns the failing rules |
-| GET | `/inventory/diff?from=&to=` | Diff between two commits, or between the working copy and HEAD |
+| GET | `/inventory/diff?from=&to=` | Diff between two commits, or between the working copy and HEAD. `from` and `to` are any name git has for a commit, and anything else is a 404 `unknown_commit` |
 | GET | `/inventory/history` | Commits with author, message, timestamp |
 | POST | `/inventory/revert/{commit}` | Create a revert commit, does not apply it |
 

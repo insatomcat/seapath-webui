@@ -198,6 +198,44 @@ def test_a_revert_is_a_new_commit_and_applies_nothing(
     assert len(signed_in.get("/api/v1/inventory/history").json()) == 3
 
 
+def test_a_viewer_reaches_no_file_through_the_diff(
+    signed_in_viewer: TestClient, settings
+) -> None:
+    """The refs are the caller's words, and git reads options and paths too."""
+    keys = settings.ansible_ssh_dir / "authorized_keys"
+    before = keys.read_text()
+    assert before
+
+    for query in (
+        {"from": f"--output={keys}"},
+        {"from": "/dev/null", "to": str(keys)},
+    ):
+        response = signed_in_viewer.get("/api/v1/inventory/diff", params=query)
+
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "unknown_commit"
+        assert before.strip() not in response.json()["error"]["message"]
+
+    assert keys.read_text() == before
+
+
+def test_the_diff_of_two_commits_names_them_by_hash(signed_in: TestClient) -> None:
+    signed_in.patch(
+        "/api/v1/inventory/hosts/seapath-machine",
+        json={"changes": {"ptp_interface": "eno12419"}},
+    )
+    newer, older = (
+        commit["hash"] for commit in signed_in.get("/api/v1/inventory/history").json()
+    )
+
+    response = signed_in.get(
+        "/api/v1/inventory/diff", params={"from": older, "to": newer}
+    )
+
+    assert response.status_code == 200
+    assert "+      ptp_interface: eno12419" in response.text
+
+
 def test_the_export_is_a_repository_a_control_machine_can_clone(
     signed_in: TestClient,
 ) -> None:

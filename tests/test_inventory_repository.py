@@ -11,7 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from app.inventory.repository import InventoryRepository, StaleWrite
+from app.inventory.repository import (
+    INVENTORY_FILENAME,
+    InventoryRepository,
+    RepositoryError,
+    StaleWrite,
+)
 
 
 @pytest.fixture
@@ -99,6 +104,79 @@ def test_reverting_produces_a_commit_and_does_not_apply_anything(
     assert reverted.author == "alice"
     # Rollback is a new commit, never a rewritten history.
     assert len(repository.history()) == 3
+
+
+def test_a_diff_takes_any_name_git_has_for_a_commit(
+    repository: InventoryRepository,
+) -> None:
+    first = repository.commit(content="one\n", message="first", author="alice")
+    second = repository.commit(content="two\n", message="second", author="bob")
+    assert first is not None and second is not None
+
+    for from_ref, to_ref in (
+        (first.hash, second.hash),
+        (first.hash[:10], second.hash[:10]),
+        ("HEAD~1", "main"),
+        (first.hash, None),
+    ):
+        shown = repository.diff(from_ref, to_ref)
+        assert "-one" in shown
+        assert "+two" in shown
+
+
+def test_a_diff_never_writes_where_an_option_points(
+    repository: InventoryRepository, tmp_path: Path
+) -> None:
+    first = repository.commit(content="one\n", message="first", author="alice")
+    assert first is not None
+    victim = tmp_path / "authorized_keys"
+    victim.write_text("the site key\n")
+
+    for from_ref, to_ref in (
+        (f"--output={victim}", None),
+        (f"--output={victim}", first.hash),
+        (first.hash, f"--output={victim}"),
+    ):
+        with pytest.raises(RepositoryError):
+            repository.diff(from_ref, to_ref)
+
+    assert victim.read_text() == "the site key\n"
+
+
+def test_a_diff_never_reads_outside_the_repository(
+    repository: InventoryRepository, tmp_path: Path
+) -> None:
+    """`git diff` compares two paths when one is outside the working tree."""
+    first = repository.commit(content="one\n", message="first", author="alice")
+    assert first is not None
+    secret = tmp_path / "id_ed25519"
+    secret.write_text("PRIVATE KEY MATERIAL\n")
+
+    for from_ref, to_ref in (
+        ("/dev/null", str(secret)),
+        (str(secret), "/dev/null"),
+        (first.hash, str(secret)),
+        (str(secret), None),
+        # A file and a tree are objects, and neither is a commit.
+        (f"HEAD:{INVENTORY_FILENAME}", "HEAD"),
+        ("HEAD^{tree}", "HEAD"),
+    ):
+        with pytest.raises(RepositoryError) as refused:
+            repository.diff(from_ref, to_ref)
+        assert "PRIVATE KEY MATERIAL" not in str(refused.value)
+
+
+def test_a_revert_takes_a_commit_and_no_option(
+    repository: InventoryRepository,
+) -> None:
+    repository.commit(content="one\n", message="first", author="alice")
+    before = repository.head()
+
+    for name in ("--abort", "--strategy=ours", "nothing-by-that-name", "a\0b", ""):
+        with pytest.raises(RepositoryError, match="is not a commit"):
+            repository.revert(name, author="alice")
+
+    assert repository.head() == before
 
 
 def test_reading_an_older_version(repository: InventoryRepository) -> None:
