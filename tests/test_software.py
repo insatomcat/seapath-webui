@@ -30,6 +30,7 @@ from app.core.settings import Settings
 from app.runs import fake, software
 from app.trust import known_hosts
 from tests.conftest import sign_in
+from tests.fakes import asked
 
 CLUSTER = """
 all:
@@ -430,7 +431,7 @@ def test_the_check_refreshes_simulates_and_writes_nothing_on_a_machine(
         "{{ software_results }}/"
     )
 
-    request = run_adapter.requests[-1]
+    request = asked(run_adapter, run_id)
     assert request.extra_vars[software.RESULTS_VARIABLE] == str(
         settings.runs_dir / run_id / "results"
     )
@@ -548,7 +549,7 @@ def test_the_update_is_the_upstream_playbook_narrowed_to_the_machines_chosen(
 
     assert response.status_code == 202, response.text
     run_id = response.json()["run_id"]
-    request = run_adapter.requests[-1]
+    request = asked(run_adapter, run_id)
     assert request.playbook.endswith(f"playbooks/{software.UPDATE_AND_CHECK}.yaml")
     assert request.limit == "elabo1:elabo2"
     assert request.extra_vars == {
@@ -579,7 +580,7 @@ def test_an_older_playbook_is_sent_one_machine_at_a_time(
     assert refused.status_code == 409, refused.text
     assert refused.json()["error"]["code"] == "one_machine_at_a_time"
     assert alone.status_code == 202, alone.text
-    assert run_adapter.requests[-1].limit == "elabo1"
+    assert asked(run_adapter, alone.json()["run_id"]).limit == "elabo1"
 
 
 def test_this_machine_alone_is_updated_and_the_run_ends_with_its_reboot(
@@ -595,8 +596,9 @@ def test_this_machine_alone_is_updated_and_the_run_ends_with_its_reboot(
     )
 
     assert response.status_code == 202, response.text
-    assert run_adapter.requests[-1].limit == "seapath-machine"
-    record = _wait(signed_in, response.json()["run_id"])
+    run_id = response.json()["run_id"]
+    assert asked(run_adapter, run_id).limit == "seapath-machine"
+    record = _wait(signed_in, run_id)
     assert record["ends_with_reboot"] == "seapath-machine"
     assert record["state"] == "interrupted"
     assert "as it was meant to" in record["message"]
@@ -799,7 +801,7 @@ def test_this_machine_beside_others_is_updated_last_and_its_reboot_deferred(
         "defer_reboot": "{{ inventory_hostname == software_controller }}",
     }
     assert reboot["hosts"] == "seapath-machine"
-    assert sorted(run_adapter.requests[-1].limit.split(":")) == [
+    assert sorted(asked(run_adapter, run_id).limit.split(":")) == [
         "elabo1",
         "elabo2",
         "seapath-machine",
@@ -907,7 +909,8 @@ def test_a_standalone_machine_updates_itself(
     )
 
     assert response.status_code == 202, response.text
-    assert run_adapter.requests[-1].limit == "seapath-machine"
+    run_id = response.json()["run_id"]
+    assert asked(run_adapter, run_id).limit == "seapath-machine"
 
 
 def test_a_standalone_machine_is_told_an_older_playbook_cannot_update_it(

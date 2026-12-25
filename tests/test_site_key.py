@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from app.core.settings import Settings
 from app.trust import known_hosts, site_key
+from tests.fakes import asked
 
 
 @pytest.fixture
@@ -124,18 +125,18 @@ def test_a_run_offers_the_site_key_when_there_is_one(
 ) -> None:
     signed_in.put("/api/v1/trust/site-key", json={"material": key_pair.read_text()})
 
-    signed_in.post("/api/v1/runs", json={"playbook": "seapath_setup_main"})
+    run = signed_in.post("/api/v1/runs", json={"playbook": "seapath_setup_main"})
 
-    request = run_adapter.requests[-1]
+    request = asked(run_adapter, run.json()["run_id"])
     assert request.extra_key_files == (settings.site_private_key_file,)
 
 
 def test_a_run_offers_only_this_node_s_key_when_there_is_none(
     signed_in: TestClient, run_adapter
 ) -> None:
-    signed_in.post("/api/v1/runs", json={"playbook": "seapath_setup_main"})
+    run = signed_in.post("/api/v1/runs", json={"playbook": "seapath_setup_main"})
 
-    assert run_adapter.requests[-1].extra_key_files == ()
+    assert asked(run_adapter, run.json()["run_id"]).extra_key_files == ()
 
 
 # The host keys of the machines this node is about to drive.

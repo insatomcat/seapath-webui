@@ -8,11 +8,14 @@ from __future__ import annotations
 import hashlib
 import json
 import tarfile
+import time
 from pathlib import Path
 
 from app.core.auth import Role
 from app.hosts.reader import CommandResult
 from app.runs import backup, catalogue
+from app.runs.adapter import RunRequest
+from app.runs.fake import FakeRunAdapter
 
 
 def write_fake_collection(
@@ -224,3 +227,18 @@ class FakeCommandRunner:
             if " ".join(argv).startswith(key):
                 return result
         return CommandResult(127, "", f"{argv[0]}: not found in this image")
+
+
+def asked(adapter: FakeRunAdapter, run_id: str, timeout: float = 5.0) -> RunRequest:
+    """What a run was launched with, once its thread has got that far.
+
+    A launch answers as soon as the run has a thread, so the adapter hears of
+    it a moment later, and a loaded machine makes that moment long.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for request in adapter.requests:
+            if request.run_id == run_id:
+                return request
+        time.sleep(0.01)
+    raise AssertionError(f"Run {run_id} never reached the adapter")
