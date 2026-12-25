@@ -286,6 +286,18 @@ def test_the_container_never_asks_for_the_privileges_a_measurement_needs() -> No
     assert "CPUQuota=" in _QUADLET
 
 
+def test_the_service_is_bounded_in_memory() -> None:
+    """A leak here stops at this service, and the guests keep their memory.
+
+    The bound is on the unit, so it covers the runs as well: `ansible-playbook`
+    and its workers live in the same control group. It stays far above what a
+    convergence takes, since reaching it kills a process in the middle of one.
+    See D86 in docs/decisions.md.
+    """
+    service = _QUADLET.split("[Service]", 1)[1].split("[Install]", 1)[0]
+    assert "\nMemoryMax=3G\n" in service
+
+
 def test_reading_the_cluster_pool_costs_the_container_no_mount() -> None:
     """The pool comes over the network, from a port the cluster already serves.
 

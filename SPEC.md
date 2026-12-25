@@ -338,7 +338,8 @@ archives, live in a store beside the repository that git does not carry.
 
 - The container runs on housekeeping CPUs only, with `CPUAffinity` computed from
   the isolated set, a `CPUQuota`, and a positive `Nice`. No real time priority,
-  the exact opposite of the `rtperfui` quadlet.
+  the exact opposite of the `rtperfui` quadlet. A `MemoryMax` keeps a leak away
+  from the memory of the guests ([D86](docs/decisions.md#d86)).
 - **A measurement runs on the target, never here.** `cyclictest` needs
   SCHED_FIFO on the machine being measured, and `hwlatdetect` holds its
   interrupts off; `rtperfui` pays for both with `--privileged` and

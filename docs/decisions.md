@@ -6521,3 +6521,33 @@ cluster from 139 to 11.
 **The quota is one CPU.** It was half of one, which made a page spend as long
 stopped as running. It bounds a service that loops, on housekeeping CPUs where
 `Nice` already lets the machine's own services go first.
+
+<a id="d86"></a>
+## D86 - Settled: the service is bounded at 3 GB of memory
+
+Nothing bounded the memory of this service, on machines where it belongs to the
+guests. A leak would have been paid by whichever process the kernel picked on
+the whole host, a guest included.
+
+**What a run takes.** Measured on the first node of a four machine cluster on
+2026-12-25, during `seapath_setup_main` in check mode: 162 MB before the run,
+452 MB at the highest, 200 MB after it. The process of this service stayed at
+157 MB, and the rest is Ansible, about 45 MB per machine played in parallel.
+Nothing grew from task to task. That run stopped after 562 tasks, on the
+Cockpit role, so the Ceph and high availability roles are not in the figure. At
+the 20 machines `forks` allows, the same arithmetic gives 1.1 GB.
+
+**3 GB leaves room for what is unexplained.** The counter of the same unit had
+read 2.5 GB earlier that day. File cache counts in it, and the kernel takes
+that back before it kills anything, but what that peak was made of is not
+known. The bound sits above it.
+
+**On the unit, and in both places it is written.** `MemoryMax` covers the
+container and the runs it drives, since they share one control group. It is in
+the quadlet the ISO drops and in the `seapath_webui` role, as
+`seapath_webui_memory_max`, where a site can raise it or lift it with
+`infinity`. It applies on every machine, isolated CPUs or none.
+
+**Reaching it costs the run going.** The kernel then kills the largest process
+of the service. If that is the service itself, systemd starts it again and the
+run is reported interrupted.

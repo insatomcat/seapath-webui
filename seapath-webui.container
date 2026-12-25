@@ -181,6 +181,11 @@ CPUAffinity=0-1
 # the housekeeping CPUs they share with this one.
 CPUQuota=100%
 Nice=5
+# A bound on a leak, for the guests that share this machine's memory. Reached,
+# the kernel kills the largest process of this service, which cuts the run
+# going, so it stays far above what a convergence takes: 452 MB measured on
+# four machines. See D86 in docs/decisions.md.
+MemoryMax=3G
 
 [Install]
 WantedBy=multi-user.target

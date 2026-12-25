@@ -507,13 +507,14 @@ that lasts minutes rather than milliseconds. See [D43](decisions.md#d43).
 | 2 | Closing the window leaves the run going: the Runs page shows it finishing, with the events that arrived after the window was shut | A run long enough that closing it happens in the middle of one | Pending |
 | 3 | When the run ends with the window open, the panel underneath shows the new state without a navigation or a reload | The reading, against machines that really changed | Pending |
 | 4 | A `seapath_setup_main` that reboots this node ends the window's stream without a final state, and the Runs page reports `interrupted` | The connection dying under the window, which only a real reboot does | Pending |
-| 5 | Cancelling from the window stops the run, and the record says `cancelled` | A process that is really running under `ansible-runner` | Pending |
+| 5 | Cancelling from the window stops the run, and the record says `cancelled` | A process that is really running under `ansible-runner` | Passed on the `ccv` cluster on 2026-12-25, 0.3.269: a run on four machines stopped five seconds after the request, with no process left behind and no change made |
 | 6 | A measurement launched from the Real time page lands in the measurement list when its window reports the end, without leaving the page | The run and the file it fetches back | Pending |
 | 7 | Clicking beside any window of this UI shuts it, and selecting text inside one and releasing the button outside it does not | Pointer behaviour, in a real browser | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes, in Chrome and Firefox |
 
 ### Result
 
-Check 7 passed on a laptop on 2026-12-25. The others need a real run.
+Check 7 passed on a laptop on 2026-12-25, and check 5 on the `ccv` cluster the
+same day. The others need a real run.
 
 ## A navigation inside a release
 
@@ -557,6 +558,7 @@ answering over the administration network, and one of them switched off.
 | 7 | Uploading a file the inventory names clears the warning that it is missing, on the next reading of the Inventory page | The scan is the part of a reading that is deliberately not kept, and this is what it is not kept for | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes |
 | 8 | `top` during a minute of navigation shows this service staying inside its `CPUQuota` on the housekeeping CPUs, with the real time guests untouched | The whole point of the change, measurable only where the guests are real | Passed on the `ccv` cluster on 2026-12-25, 0.3.267: an eighth of a CPU on average over 75 seconds, on the housekeeping CPUs. 0.3.265 was stopped by its quota in two periods out of three ([D85](decisions.md#d85)) |
 | 9 | With the Usage page open and an operator going from page to page, `nr_throttled` of the unit's `cpu.stat` stays under one period in ten, and the readings of the recorder are five seconds apart | The cost on the CPUs of a real hypervisor, where the readings had drifted to 6.4 seconds | Passed on the `ccv` cluster on 2026-12-25, 0.3.267: 23 periods out of 317, and readings 5.2 seconds apart |
+| 10 | A complete `seapath_setup_main` ends with `oom_kill` at 0 in the unit's `memory.events`, and its `memory.peak` well under the 3 GB of `MemoryMax` | The Ceph and high availability roles, which the measurement of [D86](decisions.md#d86) did not reach | Pending |
 
 ### Result
 
