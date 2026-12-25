@@ -38,7 +38,7 @@ from app.hosts.reader import HostReader
 from app.inventory.editor import Scope
 from app.inventory.model import NodeConfig, Role
 from app.inventory.repository import Commit
-from app.inventory.resolve import Group, groups, members
+from app.inventory.resolve import Group, groups, members, precedence
 from app.inventory.service import InventoryService
 from app.runs.cyclictest import CyclictestResult
 from app.runs.hwlatdetect import HwlatdetectResult
@@ -467,14 +467,16 @@ class RealtimeService:
 def _declared_on(table: dict[str, Group], host: str) -> str | None:
     """Where the inventory sets the strategy one machine receives.
 
-    `host` for its own entry, which wins over any group. Otherwise the first
-    group carrying it that the machine belongs to, which is where a site that
-    followed the role's README wrote it: `group_vars/hypervisors`.
+    `host` for its own entry, which wins over any group. Otherwise the group
+    whose value Ansible applies last among those the machine belongs to.
     """
     for group in table.values():
         if STRATEGY_VARIABLE in group.hosts.get(host, {}):
             return "host"
-    for name, group in sorted(table.items()):
-        if STRATEGY_VARIABLE in group.variables and host in members(table, name):
-            return name
-    return None
+    holders = [
+        name
+        for name, group in table.items()
+        if STRATEGY_VARIABLE in group.variables and host in members(table, name)
+    ]
+    order = precedence(table)
+    return max(holders, key=lambda name: order[name], default=None)

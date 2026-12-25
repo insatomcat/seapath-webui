@@ -502,7 +502,7 @@ def _irq_affinity(
     detail, with the interrupts a site asked for taken out of it.
     """
     wanted = nics_affinity(declared) if declared else {}
-    observed = {pin.iface: pin for pin in reading.nic_irqs}
+    observed = _by_interface(reading.nic_irqs)
 
     if not wanted:
         if not observed:
@@ -552,7 +552,9 @@ def _irq_affinity(
             else:
                 failures.append(f"{iface} carries no interrupt on {cpu_list(asked)}")
             continue
-        if sorted(pin.cpus) != sorted(asked):
+        # Inside the declared list rather than equal to it: the role writes the
+        # list on every queue, and the kernel delivers each to one CPU of it.
+        if not set(pin.cpus) <= set(asked):
             failures.append(
                 f"{iface} is on {cpu_list(pin.cpus)} and declared "
                 f"on {cpu_list(asked)}"
@@ -585,6 +587,26 @@ def _irq_affinity(
         declared=_declaration(wanted),
         detail=_other_irqs(reading, observed),
     )
+
+
+def _by_interface(pins: Iterable[NicIrqPin]) -> dict[str, NicIrqPin]:
+    """One pin per interface, its queues and their CPUs put together.
+
+    The reading holds one per interface and per CPU, so a card whose queues
+    are spread over two CPUs is in it twice.
+    """
+    found: dict[str, NicIrqPin] = {}
+    for pin in pins:
+        known = found.get(pin.iface)
+        if known is None:
+            found[pin.iface] = pin
+            continue
+        found[pin.iface] = NicIrqPin(
+            iface=pin.iface,
+            irqs=cpu_list([*parse_cpu_list(known.irqs), *parse_cpu_list(pin.irqs)]),
+            cpus=sorted({*known.cpus, *pin.cpus}),
+        )
+    return found
 
 
 def _declaration(wanted: dict[str, list[int]]) -> str:

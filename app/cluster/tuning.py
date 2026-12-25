@@ -196,6 +196,7 @@ def _hugepages(series: dict) -> list[HugepagePool]:
             continue
         try:
             size_kb = int(size)
+            node_id = int(node) if node else None
         except ValueError:
             continue
         pools.append(
@@ -203,7 +204,7 @@ def _hugepages(series: dict) -> list[HugepagePool]:
                 size_kb=size_kb,
                 total=int(sample.value),
                 free=int(free.get((size, node), 0)),
-                node=int(node) if node else None,
+                node=node_id,
             )
         )
     return pools

@@ -617,3 +617,19 @@ def test_a_viewer_may_not_change_a_strategy(signed_in_viewer: TestClient) -> Non
         json={"strategy": "packing"},
     )
     assert answer.status_code == 403
+
+
+def test_the_group_named_is_the_one_whose_value_the_machine_receives(
+    signed_in: TestClient,
+) -> None:
+    # `all` comes first in the alphabet and last in precedence. Named as the
+    # source, it sent an operator to a line that changes nothing.
+    document = STRATEGY_ON_GROUP.replace(
+        "all:\n", "all:\n  vars:\n    seapath_alloc_strategy: spreading\n", 1
+    )
+    signed_in.post("/api/v1/inventory/import", json={"document": document})
+
+    node = signed_in.get("/api/v1/realtime/pool").json()["nodes"][0]
+
+    assert node["alloc_strategy"] == "packing"
+    assert node["alloc_strategy_on"] == "hypervisors"

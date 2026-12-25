@@ -483,14 +483,16 @@ def _ceph() -> str:
             f'ceph_pool_objects{{pool_id="{pool_id}"}} 52481',
             f'ceph_pool_percent_used{{pool_id="{pool_id}"}} 0.2',
         ]
-    lines += [
-        "ceph_pg_total 192",
-        "ceph_pg_active 192",
-        "ceph_pg_clean 160",
-        "ceph_pg_degraded 32",
-        "ceph_pg_undersized 32",
-        "ceph_pg_peering 0",
-    ]
+    # One series per pool and per state, which is how the manager counts them.
+    for pool_id, total, clean in (("1", 128, 106), ("2", 64, 54)):
+        lines += [
+            f'ceph_pg_total{{pool_id="{pool_id}"}} {total}',
+            f'ceph_pg_active{{pool_id="{pool_id}"}} {total}',
+            f'ceph_pg_clean{{pool_id="{pool_id}"}} {clean}',
+            f'ceph_pg_degraded{{pool_id="{pool_id}"}} {total - clean}',
+            f'ceph_pg_undersized{{pool_id="{pool_id}"}} {total - clean}',
+            f'ceph_pg_peering{{pool_id="{pool_id}"}} 0',
+        ]
     return "\n".join(lines) + "\n"
 
 

@@ -738,3 +738,49 @@ def test_a_nic_irq_with_no_readable_affinity_is_skipped(
     (host / "proc/irq/181/smp_affinity_list").unlink()
 
     assert LocalHostReader(root=host, runner=runner).realtime().nic_irqs == []
+
+
+# The tuned profile, looked for where `seapath-alloc` looks for it.
+
+
+@pytest.mark.parametrize("folder", ["profiles", "."])
+def test_a_distribution_profile_is_found_in_either_layout(
+    host: Path, runner: FakeCommandRunner, folder: str
+) -> None:
+    # TuneD moved the profiles it ships into `profiles/`, which is what Debian
+    # 13 installs. Debian 12 has them one level up.
+    (host / "etc/tuned/active_profile").write_text("virtual-host\n")
+    (host / "usr/lib/tuned" / folder / "virtual-host").mkdir(parents=True)
+
+    realtime = LocalHostReader(root=host, runner=runner).realtime()
+
+    assert realtime.tuned_profile_installed is True
+
+
+def test_each_of_several_profiles_has_to_be_installed(
+    host: Path, runner: FakeCommandRunner
+) -> None:
+    # tuned merges the profiles its file names, separated by spaces.
+    (host / "etc/tuned/active_profile").write_text("realtime seapath-rt-host\n")
+    reader = LocalHostReader(root=host, runner=runner)
+    assert reader.realtime().tuned_profile_installed is False
+
+    (host / "usr/lib/tuned/realtime").mkdir(parents=True)
+
+    assert reader.realtime().tuned_profile_installed is True
+
+
+def test_an_interrupt_the_kernel_steers_away_is_not_on_an_isolated_cpu(
+    host: Path, runner: FakeCommandRunner
+) -> None:
+    # `isolcpus=managed_irq` leaves the requested mask as it is and delivers
+    # elsewhere. The exporter reads the delivery, and one machine answering
+    # two ways is what D36 rules out.
+    reader = LocalHostReader(root=host, runner=runner)
+    before = reader.realtime().irqs_on_isolated
+    irq = host / "proc/irq/190"
+    irq.mkdir(parents=True)
+    (irq / "smp_affinity_list").write_text("0-7\n")
+    (irq / "effective_affinity_list").write_text("0\n")
+
+    assert reader.realtime().irqs_on_isolated == before

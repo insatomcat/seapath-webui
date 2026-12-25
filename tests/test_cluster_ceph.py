@@ -14,6 +14,10 @@ says is wrong with it.
 
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from app.cluster import ceph, metrics
 from app.cluster.exporters import Exposition
 from app.cluster.fake import CEPH_EXPORTERS
@@ -213,3 +217,66 @@ def test_a_cluster_with_no_ceph_is_told_so_in_a_sentence(tmp_path, reader) -> No
 class _Silent:
     def fetch(self, url: str, timeout: float = 2.0) -> tuple[str | None, str]:
         return None, "Connection refused"
+
+
+# What a real manager publishes, as `mgr/prometheus/module.py` writes it.
+
+
+def _groups(**pools: dict[str, int]) -> str:
+    """One series per pool and per state, `pool_id` being the only label."""
+    return "ceph_health_status 0\n" + "".join(
+        f'ceph_pg_{state}{{pool_id="{pool.lstrip("p")}"}} {count}.0\n'
+        for pool, states in pools.items()
+        for state, count in states.items()
+    )
+
+
+def test_the_placement_groups_of_every_pool_are_counted() -> None:
+    # `.mgr` has one group and comes first, so reading a single series said 1
+    # on a cluster holding 65, and none of them degraded.
+    cluster = read(
+        _groups(
+            p1={"total": 1, "active": 1, "clean": 1, "degraded": 0},
+            p2={"total": 32, "active": 32, "clean": 30, "degraded": 2},
+            p3={"total": 32, "active": 32, "clean": 32, "degraded": 0},
+        )
+    )
+
+    assert cluster.placement_groups == 65
+    assert cluster.pg_states == {"active": 65, "clean": 63, "degraded": 2}
+    assert cluster.pgs_not_clean == 2
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        "recovery_unfound",
+        "backfill_unfound",
+        "recovery_toofull",
+        "failed_repair",
+        "snaptrim_error",
+        "activating",
+        "creating",
+        "peered",
+        "laggy",
+        "wait",
+        "premerge",
+    ],
+)
+def test_every_state_ceph_publishes_is_named(state: str) -> None:
+    # Data Ceph cannot find any more is the worst thing this panel may have to
+    # say, and it was a group counted as not clean with no word beside it.
+    cluster = read(_groups(p1={"total": 4, "active": 4, "clean": 3, state: 1}))
+
+    assert cluster.pg_states[state] == 1
+
+
+def test_a_value_ceph_could_not_compute_is_no_value() -> None:
+    cluster = read(
+        'ceph_health_status NaN\nceph_pool_metadata{pool_id="1",name="rbd"} 1\n'
+        'ceph_pool_percent_used{pool_id="1"} NaN\n'
+    )
+
+    assert cluster.health == "unknown"
+    assert cluster.pools[0].percent_used is None
+    json.dumps(cluster.model_dump(mode="json"), allow_nan=False)

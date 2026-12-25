@@ -246,14 +246,20 @@ class PoolReader:
                 preemption=model,
                 clock=clock,
             )
+        # A series whose CPU cannot be read says nothing about any core.
+        cpus = sorted(
+            (
+                _slot(sample)
+                for sample in series[_CPU_DETAIL]
+                if _int(sample.labels.get("cpu"), -1) >= 0
+            ),
+            key=lambda slot: slot.cpu,
+        )
         return NodePool(
             host=host,
             address=address,
             reachable=True,
-            cpus=sorted(
-                (_slot(sample) for sample in series[_CPU_DETAIL]),
-                key=lambda slot: slot.cpu,
-            ),
+            cpus=cpus,
             soft_fallbacks=_count(series, _FALLBACKS, "soft"),
             hard_fallbacks=_count(series, _FALLBACKS, "hard"),
             slot_warnings=sorted(
@@ -265,12 +271,8 @@ class PoolReader:
                 }
             ),
             scrape_age_seconds=_age(series),
-            observed_isolcpus=_ranges(
-                [
-                    int(sample.labels.get("cpu", -1))
-                    for sample in series[_CPU_DETAIL]
-                    if sample.labels.get("isolated") == "1"
-                ]
+            observed_isolcpus=format_cpu_list(
+                [slot.cpu for slot in cpus if slot.isolated]
             ),
             reading=reading,
             kernel_cmdline=cmdline,
@@ -351,12 +353,3 @@ def _parse(raw: str) -> set[int]:
             except ValueError:
                 continue
     return found
-
-
-def _ranges(cpus: list[int]) -> str:
-    """The kernel's own notation, so the two columns compare by eye.
-
-    The negative CPUs are the ones a malformed label produced: `_slot` reads a
-    missing `cpu` as -1, and a machine is not isolating CPU -1.
-    """
-    return format_cpu_list([cpu for cpu in cpus if cpu >= 0])

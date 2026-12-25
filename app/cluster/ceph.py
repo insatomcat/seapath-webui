@@ -29,7 +29,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, computed_field
 
 from app.cluster import metrics
-from app.cluster.exporters import Exposition, value
+from app.cluster.exporters import Exposition, total, value
 
 # Where `ceph mgr module enable prometheus` listens. Not a SEAPATH choice: it
 # is the module's own default, and cephadm opens it on every manager host.
@@ -67,7 +67,8 @@ _PG_TOTAL = "ceph_pg_total"
 # The states the page names when a placement group is in one. Clean and active
 # are the two that mean nothing is wrong, and the rest are what `ceph -s`
 # prints after the count. Read from a fixed list rather than by prefix, because
-# `ceph_pg_*` also holds families that are not states at all.
+# `ceph_pg_*` also holds families that are not states at all. The list is
+# `PG_STATES` of `mgr_module.py`, whole: every one of them is published.
 _PG_STATES = (
     "active",
     "clean",
@@ -79,8 +80,17 @@ _PG_STATES = (
     "inconsistent",
     "incomplete",
     "down",
+    "recovery_unfound",
+    "backfill_unfound",
+    "creating",
+    "activating",
+    "peered",
+    "laggy",
+    "wait",
+    "premerge",
     "recovering",
     "recovery_wait",
+    "recovery_toofull",
     "backfilling",
     "backfill_wait",
     "backfill_toofull",
@@ -88,10 +98,12 @@ _PG_STATES = (
     "forced_backfill",
     "remapped",
     "repair",
+    "failed_repair",
     "scrubbing",
     "deep",
     "snaptrim",
     "snaptrim_wait",
+    "snaptrim_error",
 )
 # What `ceph_health_status` counts in.
 _HEALTH_WORDS = {0: "HEALTH_OK", 1: "HEALTH_WARN", 2: "HEALTH_ERR"}
@@ -256,7 +268,7 @@ class CephReader:
             metadata_servers=metadata_servers,
             osds=osds,
             pools=_pools(series),
-            placement_groups=int(value(series, _PG_TOTAL, 0.0) or 0.0),
+            placement_groups=int(total(series, _PG_TOTAL)),
             pg_states=_pg_states(series),
             versions=_versions([*monitors, *managers, *metadata_servers], osds),
         )
@@ -410,11 +422,12 @@ def _pg_states(series: dict[str, list[metrics.Sample]]) -> dict[str, int]:
     """Every state some placement group is in, empty states left out.
 
     A cluster at rest has twenty-odd families at zero, and a table of zeroes
-    buries the one line that is not.
+    buries the one line that is not. The manager publishes one series per pool,
+    so each count is a sum over the pools.
     """
     found: dict[str, int] = {}
     for state in _PG_STATES:
-        count = value(series, f"ceph_pg_{state}")
+        count = total(series, f"ceph_pg_{state}")
         if count:
             found[state] = int(count)
     return found

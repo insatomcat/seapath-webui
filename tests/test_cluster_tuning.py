@@ -237,3 +237,14 @@ def test_a_node_that_published_no_interrupt_family_reports_nothing_read() -> Non
 
     assert reading.irq_count is None
     assert reading.irqs_on_isolated is None
+
+
+def test_a_pool_on_a_node_with_no_readable_number_is_left_out() -> None:
+    reading, _ = read(
+        'seapath_rt_tuned_info{profile="x",source="",installed="1"} 1\n'
+        'seapath_rt_hugepages_total{size_kb="2048",node="a"} 4\n'
+        'seapath_rt_hugepages_total{size_kb="2048",node="1"} 8\n'
+    )
+
+    assert reading is not None
+    assert [(pool.node, pool.total) for pool in reading.hugepages] == [(1, 8)]

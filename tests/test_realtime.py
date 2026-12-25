@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from app.hosts.fake import FakeHostReader
-from app.hosts.models import CpuReading, HugepagePool, RealtimeReading
+from app.hosts.models import CpuReading, HugepagePool, NicIrqPin, RealtimeReading
 from app.inventory.model import Inventory, Mode, NodeConfig
 from app.inventory.service import InventoryState
 from app.services.realtime import Kind, RealtimeService, Status
@@ -310,12 +310,12 @@ def test_a_nic_pinned_to_a_cpu_the_kernel_is_not_isolating_says_so() -> None:
 
 
 def test_a_nic_pinned_somewhere_else_than_declared_names_both() -> None:
-    check = _checks(_Reader(), _Inventory("4-7", extra=_affinity("4,5")))[
+    check = _checks(_Reader(), _Inventory("4-7", extra=_affinity("4,6")))[
         "irq_affinity"
     ]
 
     assert check.status is Status.WARNING
-    assert "eno2 is on 5 and declared on 4-5" in check.detail
+    assert "eno2 is on 5 and declared on 4,6" in check.detail
 
 
 def test_a_machine_pinning_nothing_and_declaring_nothing_is_advice() -> None:
@@ -715,3 +715,57 @@ def test_a_node_with_no_seapath_alloc_still_has_its_clock_judged() -> None:
     nodes, _ = _cluster({"10.0.0.2": _exposition("4,5,6,7", _CLOCK)})
 
     assert [check.id for check in nodes["node2"].checks] == ["clock_sync", "ptp"]
+
+
+def _queues(*pins: tuple[str, int]) -> _Reader:
+    return _Reader(
+        {
+            "nic_irqs": [
+                NicIrqPin(iface="eno2", irqs=irqs, cpus=[cpu]) for irqs, cpu in pins
+            ]
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "pins", [[("181", 4), ("182", 5)], [("181-182", 5)], [("181-182", 4)]]
+)
+def test_a_nic_declared_on_several_cpus_may_fire_on_any_of_them(
+    pins: list[tuple[str, int]],
+) -> None:
+    # `configure_nic_irq_affinity` writes the whole list on every queue, and
+    # the kernel then delivers each queue to one CPU of it. The reading is one
+    # pin per CPU, and the declaration holds as long as they are all inside.
+    check = _checks(_queues(*pins), _Inventory("4-7", extra=_affinity("4-5")))[
+        "irq_affinity"
+    ]
+
+    assert check.status is Status.OK
+    assert check.declared == "eno2 on 4-5"
+
+
+def test_one_queue_outside_the_declared_cpus_is_a_finding() -> None:
+    check = _checks(
+        _queues(("181", 4), ("182", 7)), _Inventory("4-7", extra=_affinity("4-5"))
+    )["irq_affinity"]
+
+    assert check.status is Status.WARNING
+    assert check.observed == "eno2 on 4,7"
+    assert "eno2 is on 4,7 and declared on 4-5" in check.detail
+
+
+def test_every_queue_the_site_pinned_is_taken_out_of_the_others() -> None:
+    reader = _Reader(
+        {
+            "irq_count": 112,
+            "irqs_on_isolated": 5,
+            "nic_irqs": [
+                NicIrqPin(iface="eno2", irqs="181-182", cpus=[4]),
+                NicIrqPin(iface="eno2", irqs="183-184", cpus=[5]),
+            ],
+        }
+    )
+
+    check = _checks(reader, _Inventory("4-7", extra=_affinity("4-5")))["irq_affinity"]
+
+    assert "1 other interrupt of 112" in check.detail

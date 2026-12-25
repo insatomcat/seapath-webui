@@ -16,6 +16,10 @@ metrics, and a node that answers, all in one reading.
 
 from __future__ import annotations
 
+import math
+
+import pytest
+
 from app.cluster import metrics
 from app.cluster.fake import FakeMetricsClient
 from app.cluster.pool import PoolReader
@@ -335,3 +339,36 @@ def test_a_node_with_no_seapath_alloc_at_all_still_names_its_kernel() -> None:
 
     assert nodes[0].preemption == "PREEMPT_RT"
     assert "seapath_alloc" in nodes[0].error
+
+
+# Values and lines an exporter may write that are no measurement.
+
+
+def test_a_value_that_is_not_a_number_is_left_out() -> None:
+    # `NaN` is how an exporter says it could not compute a value. Kept, it
+    # stopped the whole answer: no integer can be made of it, and JSON has no
+    # word for it. An infinity stays: Pacemaker counts failures in it.
+    parsed = metrics.parse("load NaN\nfree 5\nfailures +Inf\n")
+
+    assert "load" not in parsed
+    assert parsed["free"][0].value == 5.0
+    assert parsed["failures"][0].value == math.inf
+
+
+@pytest.mark.parametrize("character", ["\x0b", "\x0c", "\x1c", "\x85", "\u2028"])
+def test_only_a_new_line_ends_a_line(character: str) -> None:
+    parsed = metrics.parse(f'metric{{label="a{character}b"}} 1\n')
+
+    assert parsed["metric"][0].labels["label"] == f"a{character}b"
+
+
+def test_a_cpu_with_an_unreadable_number_does_not_cost_the_node() -> None:
+    text = (
+        'seapath_alloc_cpu_detail{cpu="4",isolated="1",state="free"} 1\n'
+        'seapath_alloc_cpu_detail{cpu="all",isolated="1",state="free"} 1\n'
+    )
+
+    [node] = PoolReader(_Client({"10.0.0.1": text})).read([("node1", "10.0.0.1")])
+
+    assert node.observed_isolcpus == "4"
+    assert [slot.cpu for slot in node.cpus] == [4]

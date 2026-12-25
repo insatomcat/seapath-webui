@@ -16,6 +16,7 @@ labels, which is how `seapath-alloc` publishes its pool.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 
 # Prometheus escapes exactly three characters inside a label value.
@@ -44,7 +45,10 @@ def parse(text: str) -> dict[str, list[Sample]]:
     worth more than no CPU map.
     """
     found: dict[str, list[Sample]] = {}
-    for line in text.splitlines():
+    # On the new line alone, which is what ends a line in this format. The
+    # string method also cuts at a form feed or a Unicode separator, and a
+    # label may hold one.
+    for line in text.split("\n"):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
@@ -127,10 +131,17 @@ def _quoted(raw: str, start: int) -> tuple[str, int]:
 
 
 def _value(raw: str) -> float | None:
+    """The number of a sample, or None when it carries none.
+
+    `NaN` is what an exporter writes for a value it could not compute, so it is
+    read as a series that was not published. An infinity is kept: Pacemaker
+    reports a fail count in it.
+    """
     parts = raw.split()
     if not parts:
         return None
     try:
-        return float(parts[0])
+        value = float(parts[0])
     except ValueError:
         return None
+    return None if math.isnan(value) else value

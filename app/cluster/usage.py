@@ -65,7 +65,8 @@ _PSEUDO_FILESYSTEMS = frozenset(
 
 # Block devices that are another device seen again. A logical volume's I/O is
 # already counted on the disk under it, and a loop or RAM device is not a disk.
-_LAYERED_DISKS = ("dm-", "loop", "ram", "zram", "md", "nbd")
+# A mapped RBD image is stored by the OSDs, on the disks of the machines.
+_LAYERED_DISKS = ("dm-", "loop", "ram", "zram", "md", "nbd", "rbd")
 
 # Interfaces that carry a workload's traffic rather than the machine's own.
 # A guest's `vnet` and a container's `veth` are counted again on the bridge or

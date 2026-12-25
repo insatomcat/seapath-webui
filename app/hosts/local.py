@@ -483,14 +483,18 @@ class LocalHostReader:
         installed: bool | None = None
         if profile:
             # `configure_hypervisor` writes the profile under `profiles/`. The
-            # distribution ships its own under `/usr/lib/tuned`, so a name
-            # found in neither is a profile that does not exist.
-            installed = (
-                any(
-                    self._etc_path("tuned", directory, profile).is_dir()
-                    for directory in ("profiles", ".")
-                )
-                or self._path("usr/lib/tuned", profile).is_dir()
+            # distribution ships its own under `/usr/lib/tuned`, in `profiles/`
+            # on Debian 13 and one level up on Debian 12, so a name found in none
+            # of these is a profile that does not exist. The file may name several,
+            # separated by spaces, which tuned merges: each has to be there.
+            roots = [
+                root / directory
+                for root in (self._etc_path("tuned"), self._path("usr/lib/tuned"))
+                for directory in ("profiles", ".")
+            ]
+            installed = all(
+                any((root / name).is_dir() for root in roots)
+                for name in profile.split()
             )
         else:
             warnings.append(
@@ -581,13 +585,12 @@ class LocalHostReader:
     def _irq_affinity(
         self, isolated: set[int]
     ) -> tuple[int | None, list[IrqOnIsolatedCpu]]:
-        """Which interrupts may still be delivered to an isolated CPU.
+        """Which interrupts are delivered to an isolated CPU.
 
         `/proc/irq` is the container's own and is not namespaced, so this costs
-        no mount. An affinity mask is a permission rather than an observation:
-        a interrupt allowed on an isolated CPU is a latency source whether or
-        not it has fired there yet, which is exactly the kind of thing that is
-        true of the machine rather than of this second.
+        no mount. Read where the kernel delivers them, as the exporter of the
+        other machines does: under `isolcpus=managed_irq` the requested mask
+        still covers the isolated CPUs while the delivery stays off them.
         """
         root = self._path("proc/irq")
         entries = [entry for entry in _iterdir(root) if entry.name.isdigit()]
@@ -598,10 +601,7 @@ class LocalHostReader:
 
         offenders: list[IrqOnIsolatedCpu] = []
         for entry in sorted(entries, key=lambda path: int(path.name)):
-            raw = _text_at(entry / "smp_affinity_list")
-            if raw is None:
-                continue
-            overlap = sorted(isolated.intersection(parse_cpu_list(raw)))
+            overlap = sorted(isolated & _irq_mask(entry))
             if overlap:
                 offenders.append(
                     IrqOnIsolatedCpu(

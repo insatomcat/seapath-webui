@@ -249,11 +249,11 @@ class RealtimeReading(Reading):
 
     irq_count: int | None = None
     irqs_on_isolated_cpus: list[IrqOnIsolatedCpu] = Field(default_factory=list)
-    """The interrupts whose `smp_affinity_list` still reaches an isolated CPU.
+    """The interrupts the kernel may deliver to an isolated CPU.
 
     Every interrupt, the ones a site put there on purpose included: this is
-    read from `/proc/irq` alone, which says where an interrupt may be
-    delivered and never why. `nic_irqs` is what says which of them are the
+    read from `/proc/irq` alone, which says where an interrupt is delivered
+    and never why. `nic_irqs` is what says which of them are the
     process bus NIC's, and the check reports the difference.
 
     Counted rather than described: on a machine with `isolcpus=managed_irq` the

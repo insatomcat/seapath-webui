@@ -782,3 +782,31 @@ def test_a_machine_behind_its_metrics_proxy_is_asked_for_podman_on_its_path(
     usage_client = signed_in.app.state.usage_service._client  # type: ignore[attr-defined]
 
     assert usage_client._routes[9882] == "podman_exporter"
+
+
+# What a machine is not read twice for, and what it could not measure.
+
+
+def test_a_mapped_rbd_image_is_not_one_more_disk() -> None:
+    # Its I/O is written by the OSDs, on the disks of the machines, this one
+    # included. Counted here as well, the machine's total had it twice.
+    text = "node_cpu_seconds_total 1\n" + "".join(
+        f'node_disk_{way}_bytes_total{{device="{device}"}} 100\n'
+        for device in ("sda", "nvme0n1", "rbd0", "rbd12")
+        for way in ("read", "written")
+    )
+
+    reading = usage.node(Exposition("h", "a", metrics.parse(text)))
+
+    assert reading is not None
+    assert [disk.device for disk in reading.disks] == ["nvme0n1", "sda"]
+
+
+def test_a_memory_the_machine_could_not_read_is_unknown() -> None:
+    text = "node_cpu_seconds_total 1\nnode_memory_MemTotal_bytes NaN\nnode_load1 NaN\n"
+
+    reading = usage.node(Exposition("h", "a", metrics.parse(text)))
+
+    assert reading is not None
+    assert reading.memory.total_bytes is None
+    assert reading.load1 is None

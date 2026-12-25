@@ -2964,7 +2964,9 @@ which the allocator already publishes: one series per interface and CPU group,
 read from `/sys/class/net/*/device/msi_irqs`, so the storage and USB vectors the
 kernel placed itself stay out of it. Four outcomes, and each one is an act: the
 declaration holds, the interface carries no interrupt where it was declared, it
-carries them somewhere else, or nothing is declared at all.
+carries them somewhere else, or nothing is declared at all. A list of CPUs
+holds when every queue fires on one of them: the role writes the whole list on
+each queue, and the kernel delivers each to a single CPU of it.
 
 **The case that justifies it is the CPU that is not isolated.** The reading
 describes only what reached an isolated core, on both paths, so an interface
@@ -5386,7 +5388,8 @@ no clock, and their answers are timed when they arrive.
   kernel, the services, the exporters that are not containers, and this one.
   It is the machine's total less every workload, and never below zero.
 - **The disks** are the block devices under the logical volumes. A `dm-` device
-  is the same I/O counted again on the disk beneath it.
+  is the same I/O counted again on the disk beneath it, and a mapped RBD image
+  is counted on the disks of the OSDs that store it.
 - **The network** of the machine is its physical ports. A team, a bridge and a
   VLAN carry their ports' traffic again, and a guest's or container's end of a
   link carries that workload's. A port is an interface whose address the
