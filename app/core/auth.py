@@ -81,6 +81,9 @@ class PamAuthenticator:
     def authenticate(self, username: str, password: str) -> bool:
         if not username or not password:
             return False
+        if "\0" in username or "\0" in password:
+            # PAM takes C strings, which end there. python-pam raises on one.
+            return False
         return bool(
             self._factory().authenticate(username, password, service=self._service)
         )

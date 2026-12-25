@@ -36,7 +36,7 @@ from app.services.domain_xml import domains_command, split_domains
 from app.services.vms import has_vnc_display
 from app.trust import known_hosts
 from tests.conftest import cookie_names
-from tests.test_console import CLUSTER, HOST_KEY, STANDALONE
+from tests.test_console import CLUSTER, HOST_KEY, STANDALONE, closed_within
 from tests.test_vms import STANDALONE_WITH_DOMAINS
 
 WS = "/api/v1/node/console/graphic"
@@ -545,3 +545,18 @@ def test_the_vms_page_loads_the_panel_and_novnc_is_served(
     assert module.status_code == 200
     # A module is refused by the browser under any other type.
     assert "javascript" in module.headers["content-type"]
+
+
+def test_signing_out_closes_a_graphic_console_too(
+    signed_in: TestClient, settings: Settings, console_adapter: FakeConsoleAdapter
+) -> None:
+    _declare_cluster(signed_in, located="node3")
+    _accept(settings, "10.132.159.61", "10.132.159.62")
+    settings.site_private_key_file.write_text("not a real key\n")
+
+    with connect(signed_in, "guest-windows") as socket:
+        assert socket.receive_bytes()
+        assert signed_in.post("/api/v1/auth/logout").status_code == 204
+        closed = closed_within(socket, leave=lambda: socket.close())
+
+    assert closed["code"] == 4401

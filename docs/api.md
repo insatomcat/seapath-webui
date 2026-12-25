@@ -110,6 +110,20 @@ three SEAPATH groups gets `403 no_role` naming the groups to add it to: that is
 a different situation from a bad password and the operator needs to be told
 which one they are in.
 
+After five wrong passwords for one account from one address, the next one is
+`429 too_many_attempts` without PAM being asked, for four seconds and then
+twice as long each time, up to a minute. Other accounts, and that account from
+another address, are answered as usual. The same answer goes to an attempt
+arriving while eight others are being checked, or four from its own address.
+`detail.retry_after` and the `Retry-After` header carry the seconds to wait.
+Behind a reverse proxy on another machine, every operator has the proxy's
+address.
+
+A session follows its account: a group the account is added to or taken out of
+changes the role within ten seconds, and an account left in no SEAPATH group is
+signed out. The open consoles of a session, and the event streams of its runs,
+close with it.
+
 ## Inventory
 
 The heart of the API. See [inventory.md](inventory.md).
@@ -675,10 +689,10 @@ through. A name that is not a guest of the inventory closes with `4404`
   until an emulator has decoded it, and a UTF-8 sequence split across two reads
   must stay split.
 - A refusal is a close code, since there is no envelope to put it in:
-  `4401` unauthenticated, `4403` role, `4404` a host that is not a target,
-  `4409` disabled, busy, trust not provisioned, or no host key recorded for the
-  target (`host_key_unknown`), `4408` idle timeout, `1008` an origin that is
-  not this page's.
+  `4401` unauthenticated or signed out since, `4403` role, `4404` a host that
+  is not a target, `4409` disabled, busy, trust not provisioned, or no host key
+  recorded for the target (`host_key_unknown`), `4408` idle timeout, `1008` an
+  origin that is not this page's.
   The close reason carries the operator facing message, and the panel prints it.
 
 `/node/console/graphic?guest=<name>` is a guest's graphic console, its VNC

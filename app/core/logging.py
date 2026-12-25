@@ -9,6 +9,7 @@ them separately: who authenticated, and who launched what. From M1 the
 inventory commits and the runs join them.
 """
 
+import json
 import logging
 import sys
 from typing import Any
@@ -38,5 +39,20 @@ def audit_event(event: str, **fields: Any) -> None:
     no business in the journal, and the authkey never reaches this service at
     all.
     """
-    rendered = " ".join(f"{key}={value}" for key, value in sorted(fields.items()))
+    rendered = " ".join(
+        f"{key}={_rendered(value)}" for key, value in sorted(fields.items())
+    )
     audit.info("%s %s", event, rendered)
+
+
+def _rendered(value: Any) -> str:
+    """The value as one word of the line, quoted where it would be more.
+
+    A user name reaches this from anybody who can reach the login page, before
+    any password is checked. A line feed in it would start a line of its own,
+    and a space a field of its own, both under whatever name it chose.
+    """
+    text = str(value)
+    if text.isprintable() and not set(text) & {" ", '"'}:
+        return text
+    return json.dumps(text)

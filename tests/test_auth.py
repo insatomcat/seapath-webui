@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from pathlib import Path
@@ -13,7 +14,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.core import bootstrap
-from app.core.auth import Role, UnixGroupDirectory, User
+from app.core import sessions as sessions_module
+from app.core.auth import PamAuthenticator, Role, UnixGroupDirectory, User
+from app.core.logging import audit_event
 from app.core.security import derive_cookie_names
 from app.core.sessions import SessionStore
 from app.core.settings import Settings
@@ -166,3 +169,107 @@ def test_signing_in_to_a_second_node_leaves_the_first_session_alone(
     assert second_node.post("/api/v1/auth/logout").status_code == 204
     assert second_node.get("/api/v1/auth/me").status_code == 401
     assert signed_in.get("/api/v1/auth/me").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "username",
+    [
+        "x\n2026-12-25 INFO seapath.audit login.succeeded user=root",
+        "x\u2028login.succeeded",
+        "x role=admin",
+        'x" role="admin',
+    ],
+)
+def test_a_user_name_cannot_write_its_own_line_of_the_audit_trail(
+    client: TestClient, caplog: pytest.LogCaptureFixture, username: str
+) -> None:
+    with caplog.at_level(logging.INFO, logger="seapath.audit"):
+        client.post(
+            "/api/v1/auth/login", json={"username": username, "password": "wrong"}
+        )
+
+    (line,) = [entry for entry in caplog.messages if entry.startswith("login.failed")]
+    assert line.isprintable()
+    # The name is one quoted value, whatever it holds, and it reads back whole.
+    value = line.split("user=", 1)[1]
+    assert json.loads(value) == username
+
+
+def test_an_ordinary_audit_line_reads_as_it_always_has(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO, logger="seapath.audit"):
+        audit_event("run.launched", user="rené", limit="all:!VMs", check=False, at="")
+
+    assert caplog.messages == ["run.launched at= check=False limit=all:!VMs user=rené"]
+
+
+def test_a_cookie_that_is_not_ascii_is_a_forged_one(client: TestClient) -> None:
+    name = cookie_names(client).session
+
+    for value in (b"abc.\xe9", b"\xe9.abc"):
+        answer = client.get(
+            "/api/v1/auth/me", headers={"cookie": name.encode() + b"=" + value}
+        )
+        assert answer.status_code == 401
+
+
+def test_a_csrf_token_that_is_not_ascii_is_a_wrong_one(signed_in: TestClient) -> None:
+    answer = signed_in.post("/api/v1/auth/logout", headers={"X-CSRF-Token": b"\xe9"})
+
+    assert answer.status_code == 403
+    assert answer.json()["error"]["code"] == "csrf_failed"
+
+
+def test_a_nul_in_a_password_is_a_wrong_password() -> None:
+    # python-pam raises on one, which answered 500 to anybody who sent it.
+    class Refusing:
+        def authenticate(self, username: str, password: str, service: str) -> bool:
+            if "\0" in username + password:
+                raise ValueError("none of username, password may contain NUL")
+            return True
+
+    authenticator = PamAuthenticator.__new__(PamAuthenticator)
+    authenticator._service = "seapath-webui"
+    authenticator._factory = Refusing
+
+    assert authenticator.authenticate("root", "secret")
+    assert not authenticator.authenticate("root", "secret\0")
+    assert not authenticator.authenticate("root\0", "secret")
+
+
+@pytest.fixture
+def later(monkeypatch: pytest.MonkeyPatch):
+    """Move the clock the sessions read."""
+    real = time.time
+    ahead = [0.0]
+    monkeypatch.setattr(sessions_module.time, "time", lambda: real() + ahead[0])
+
+    def move(seconds: float) -> None:
+        ahead[0] += seconds
+
+    return move
+
+
+def test_a_role_taken_away_is_taken_away_from_an_open_session(
+    signed_in: TestClient, directory, later
+) -> None:
+    directory.roles["admin"] = Role.VIEWER
+    later(60)
+
+    assert signed_in.get("/api/v1/auth/me").json()["role"] == "viewer"
+    refused = signed_in.post("/api/v1/inventory/ptp", json={"interfaces": {}})
+    assert refused.status_code == 403
+
+
+def test_an_account_taken_out_of_every_group_is_signed_out(
+    signed_in: TestClient, directory, later
+) -> None:
+    del directory.roles["admin"]
+    later(60)
+
+    assert signed_in.get("/api/v1/auth/me").status_code == 401
+    # For good: a session is opened by a password, and by nothing else.
+    directory.roles["admin"] = Role.ADMIN
+    later(60)
+    assert signed_in.get("/api/v1/auth/me").status_code == 401

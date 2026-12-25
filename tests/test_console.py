@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -27,6 +29,7 @@ from app.console.service import (
     clamp_window,
     serial_command,
 )
+from app.core import sessions as sessions_module
 from app.core.auth import Role
 from app.core.settings import Settings
 from app.main import create_app
@@ -695,3 +698,52 @@ def test_an_unlocated_guest_among_several_machines_is_tried_on_this_one(
     service = _standalone_service(tmp_path, TWO_STANDALONE, located=None)
 
     assert service.serial_route("guest")[0].name == "box1"
+
+
+def ends(socket) -> dict:
+    """What closes a socket, whatever the terminal printed before."""
+    while (message := socket.receive())["type"] != "websocket.close":
+        pass
+    return message
+
+
+def closed_within(socket, seconds: float = 8.0, leave=None) -> dict:
+    """The close, or a failure: a console left open would wait here for good."""
+    seen: list[dict] = []
+    waiting = threading.Thread(target=lambda: seen.append(ends(socket)), daemon=True)
+    waiting.start()
+    waiting.join(seconds)
+    if not seen:
+        # Lets the thread and the server go before the test fails.
+        if leave is None:
+            socket.send_json({"type": "input", "data": "\x04"})
+        else:
+            leave()
+        waiting.join(5)
+        pytest.fail("the console stayed open")
+    return seen[0]
+
+
+def test_signing_out_closes_the_console_it_opened(
+    signed_in: TestClient, console_adapter: FakeConsoleAdapter
+) -> None:
+    with connect(signed_in) as socket:
+        socket.receive_json()
+        assert signed_in.post("/api/v1/auth/logout").status_code == 204
+        closed = closed_within(socket)
+
+    assert closed["code"] == 4401
+    assert console_adapter.processes[0].closed is True
+
+
+def test_a_console_does_not_outlive_the_role_it_needs(
+    signed_in: TestClient, directory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = time.time
+    with connect(signed_in) as socket:
+        socket.receive_json()
+        directory.roles["admin"] = Role.OPERATOR
+        monkeypatch.setattr(sessions_module.time, "time", lambda: real() + 60)
+        closed = closed_within(socket)
+
+    assert closed["code"] == 4403

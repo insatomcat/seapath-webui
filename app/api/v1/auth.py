@@ -8,6 +8,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, Field
 
+from app.core.attempts import TooManyAttempts
 from app.core.auth import Role, User
 from app.core.errors import ApiError
 from app.core.logging import audit_event
@@ -40,10 +41,30 @@ def login(payload: LoginRequest, request: Request, response: Response) -> Identi
     authenticator = request.app.state.authenticator
     directory = request.app.state.role_directory
 
-    if not authenticator.authenticate(payload.username, payload.password):
+    address = request.client.host if request.client else "unknown"
+    try:
+        accepted = request.app.state.login_attempts.check(
+            payload.username,
+            address,
+            lambda: authenticator.authenticate(payload.username, payload.password),
+        )
+    except TooManyAttempts as refused:
+        if refused.announce:
+            audit_event("login.throttled", user=payload.username, address=address)
+        raise ApiError(
+            "too_many_attempts",
+            (
+                "Too many attempts to sign in. This password was not checked. "
+                f"Try again in {refused.wait} seconds."
+            ),
+            429,
+            {"retry_after": refused.wait},
+            {"Retry-After": str(refused.wait)},
+        ) from refused
+    if not accepted:
         # The same answer whether the account does not exist or the password is
         # wrong, so the endpoint does not enumerate the machine's accounts.
-        audit_event("login.failed", user=payload.username)
+        audit_event("login.failed", user=payload.username, address=address)
         raise ApiError("invalid_credentials", "Wrong user name or password.", 401)
 
     role = directory.role_for(payload.username)

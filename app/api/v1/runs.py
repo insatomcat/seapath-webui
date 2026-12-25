@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from app.core.auth import Role, User
 from app.core.errors import ApiError
-from app.core.security import require_role
+from app.core.security import get_cookie_names_from, get_sessions_from, require_role
 from app.runs.models import RunRecord, RunState
 from app.runs.scope import RunScope, ScopeChoices
 from app.runs.service import PlaybookAvailability, RunService
@@ -264,6 +264,9 @@ async def events(
     if service.get(run_id) is None:
         raise ApiError("unknown_run", f"There is no run {run_id}.", 404)
 
+    sessions = get_sessions_from(request)
+    cookie = request.cookies.get(get_cookie_names_from(request).session)
+
     async def stream():
         index = offset
         while True:
@@ -283,6 +286,10 @@ async def events(
             if await request.is_disconnected():
                 return
             await asyncio.sleep(_STREAM_INTERVAL)
+            if sessions.resolve(cookie) is None:
+                # Signed out, in this tab or another. The page asks again, and
+                # is sent to the sign in page like any other.
+                return
 
     return StreamingResponse(
         stream(),

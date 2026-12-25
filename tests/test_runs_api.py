@@ -356,6 +356,44 @@ def test_the_stream_ends_with_every_event_of_a_run_that_ends_under_it(
     assert payloads[-1]["state"] == "success"
 
 
+def test_the_stream_ends_with_the_session_that_opened_it(
+    signed_in: TestClient, monkeypatch
+) -> None:
+    store = signed_in.app.state.run_service._store
+    record = RunRecord(
+        id="20261011T000000",
+        playbook="seapath.ansible.seapath_setup_main",
+        playbook_id="seapath_setup_main",
+        state=RunState.RUNNING,
+        launched_by="alice",
+    )
+    store.create(record)
+    store.append_event(record.id, {"kind": "task", "task": "while signed in"})
+    read = store.events
+    readings = 0
+
+    def signed_out_meanwhile(run_id: str, offset: int = 0):
+        nonlocal readings
+        found = list(read(run_id, offset))
+        readings += 1
+        if readings == 1:
+            signed_in.app.state.sessions._sessions.clear()
+            store.append_event(run_id, {"kind": "task", "task": "afterwards"})
+        elif readings == 3:
+            # So a stream nothing stops ends here rather than never.
+            record.state = RunState.SUCCESS
+            store.save(record)
+        return iter(found)
+
+    monkeypatch.setattr(store, "events", signed_out_meanwhile)
+
+    with signed_in.stream("GET", f"/api/v1/runs/{record.id}/events") as response:
+        body = "".join(response.iter_text())
+
+    assert "while signed in" in body
+    assert "afterwards" not in body
+
+
 def test_the_stream_is_resumable_by_index(signed_in: TestClient) -> None:
     run_id = signed_in.post(
         "/api/v1/runs", json={"playbook": "seapath_setup_main"}

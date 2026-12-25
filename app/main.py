@@ -36,6 +36,7 @@ from app.cluster.trust import MetricsProxyTrust, SshCertificateFetcher
 from app.console.adapter import ConsoleAdapter, SshConsoleAdapter
 from app.console.service import ConsoleService
 from app.core.activity import Activity
+from app.core.attempts import LoginAttempts
 from app.core.auth import (
     Authenticator,
     DevAuthenticator,
@@ -351,7 +352,9 @@ def create_app(
     app.state.sessions = SessionStore(
         secret=secret,
         ttl_seconds=settings.session_ttl_seconds,
+        role_of=role_directory.role_for,
     )
+    app.state.login_attempts = LoginAttempts()
     # When a signed in request last arrived, which is what keeps the usage
     # recorder reading. See `app/core/activity.py`.
     app.state.activity = Activity()

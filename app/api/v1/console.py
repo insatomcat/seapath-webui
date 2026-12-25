@@ -36,6 +36,7 @@ import asyncio
 import contextlib
 import json
 import logging
+from collections.abc import Coroutine
 from dataclasses import dataclass
 
 from fastapi import APIRouter, Depends, Request, WebSocket
@@ -50,7 +51,7 @@ from app.console.service import (
     clamp_window,
 )
 from app.core.auth import Role
-from app.core.security import current_session, require_role
+from app.core.security import current_session, get_sessions_from, require_role
 from app.core.sessions import Session
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,9 @@ _NOT_FOUND = 4404
 _TIMED_OUT = 4408
 _UNAVAILABLE = 4409
 _FAILED = 4500
+
+# How often an open console asks whether the session that opened it still holds.
+_SESSION_SECONDS = 1.0
 
 
 @dataclass(frozen=True)
@@ -170,7 +174,12 @@ async def console_stream(websocket: WebSocket) -> None:
     ending = _Ending(_FAILED, "the console stream failed")
     try:
         await websocket.send_json(_ready(service, opened))
-        ending = await _pump(websocket, opened.process, service.idle_timeout_seconds)
+        ending = await _pump(
+            websocket,
+            opened.process,
+            service.idle_timeout_seconds,
+            _session_over(websocket, session, service.required_role),
+        )
     finally:
         await service.close(opened, session.username)
     with contextlib.suppress(RuntimeError):
@@ -206,18 +215,46 @@ async def graphic_stream(websocket: WebSocket) -> None:
     # a session against the limit until this node restarts.
     ending = _Ending(_FAILED, "the graphic console stream failed")
     try:
-        ending = await _relay(websocket, opened, service.idle_timeout_seconds)
+        ending = await _relay(
+            websocket,
+            opened,
+            service.idle_timeout_seconds,
+            _session_over(websocket, session, service.required_role),
+        )
     finally:
         await service.close_graphic(opened, session.username)
     with contextlib.suppress(RuntimeError):
         await websocket.close(code=ending.code, reason=_reason(ending.reason))
 
 
+async def _session_over(
+    websocket: WebSocket, session: Session, required: Role
+) -> _Ending:
+    """Return once the session that opened this console no longer allows it.
+
+    A shell here ends in root, and it is asked for once, when the socket opens.
+    Signing out, the session expiring and the account losing its role all have
+    to reach it afterwards.
+    """
+    sessions = get_sessions_from(websocket)
+    while True:
+        await asyncio.sleep(_SESSION_SECONDS)
+        held = sessions.get(session.id)
+        if held is None:
+            return _Ending(_UNAUTHENTICATED, "the session that opened it is over")
+        if not held.role.can(required):
+            return _Ending(_FORBIDDEN, f"this requires the {required.value} role")
+
+
 async def _relay(
-    websocket: WebSocket, opened: OpenedDisplay, idle_timeout: int
+    websocket: WebSocket,
+    opened: OpenedDisplay,
+    idle_timeout: int,
+    session_over: Coroutine[None, None, _Ending],
 ) -> _Ending:
     """Both directions of a display, and whichever ends first ends the session."""
     tasks = {
+        asyncio.create_task(session_over),
         asyncio.create_task(_display_to_browser(websocket, opened)),
         asyncio.create_task(_browser_to_display(websocket, opened, idle_timeout)),
     }
@@ -319,10 +356,14 @@ def _ready(service: ConsoleService, opened: OpenedConsole) -> dict[str, str]:
 
 
 async def _pump(
-    websocket: WebSocket, process: ConsoleProcess, idle_timeout: int
+    websocket: WebSocket,
+    process: ConsoleProcess,
+    idle_timeout: int,
+    session_over: Coroutine[None, None, _Ending],
 ) -> _Ending:
     """Both directions at once, and whichever ends first ends the session."""
     tasks = {
+        asyncio.create_task(session_over),
         asyncio.create_task(_to_browser(websocket, process)),
         asyncio.create_task(_to_terminal(websocket, process, idle_timeout)),
     }

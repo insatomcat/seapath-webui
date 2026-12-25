@@ -121,7 +121,9 @@ class CsrfMiddleware(BaseHTTPMiddleware):
             session = current_session(request)
             supplied = request.headers.get(settings.csrf_header_name, "")
             if session is not None and not hmac.compare_digest(
-                supplied, session.csrf_token
+                # As bytes, which a header that is not ASCII can be compared as.
+                supplied.encode(),
+                session.csrf_token.encode(),
             ):
                 return _csrf_failure()
         return await call_next(request)
