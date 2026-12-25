@@ -86,8 +86,10 @@ So:
 YAML has several spellings for one value, and people use all of them. The
 editor writes into a list indented under its key or at the key's own column,
 between brackets, on one line or several, and into a value left empty. It keeps
-the comment beside the value and the line ends of the file. Three layouts are
-refused with a message that sends the operator to the text editor: a machine
+the comment beside the value and the line ends of the file. In a block list or
+mapping it writes the entries that change and leaves the others in their layout,
+with their comments; one between brackets is written again whole. Three layouts
+are refused with a message that sends the operator to the text editor: a machine
 written on one line between braces, a variable written twice in the same entry,
 and an anchor another entry refers to.
 

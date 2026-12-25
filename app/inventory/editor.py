@@ -24,6 +24,10 @@ Two rules decide where a change lands:
 - A variable the host inherits from a group is written **on the host**, as an
   override. The form edits one machine, and rewriting the group would silently
   change the other two.
+
+A variable holding a list or a mapping is changed the same way, entry by entry:
+a container added to the uploads of a site is the lines of that container, and
+the entries beside it keep their layout and their comments.
 """
 
 from __future__ import annotations
@@ -280,13 +284,7 @@ def _apply(lines: list[str], splices: list[_Splice]) -> str:
     would show every line of the file as changed in the next editor to open it.
     """
     windows = bool(lines) and lines[0].endswith("\r\n")
-    for splice in sorted(splices, key=lambda s: s.start, reverse=True):
-        if splice.replacement and splice.start > 0:
-            before = lines[splice.start - 1]
-            if not before.endswith("\n"):
-                lines[splice.start - 1] = before + "\n"
-        lines[splice.start : splice.end] = splice.replacement
-    text = "".join(lines)
+    text = "".join(_spliced(lines, splices))
     if windows:
         text = re.sub(r"(?<!\r)\n", "\r\n", text)
     try:
@@ -298,6 +296,17 @@ def _apply(lines: list[str], splices: list[_Splice]) -> str:
             f"This change cannot be written into the file as it is laid out. {_BY_HAND}"
         ) from error
     return text
+
+
+def _spliced(lines: list[str], splices: list[_Splice]) -> list[str]:
+    made = list(lines)
+    for splice in sorted(splices, key=lambda s: s.start, reverse=True):
+        if splice.replacement and splice.start > 0:
+            before = made[splice.start - 1]
+            if not before.endswith("\n"):
+                made[splice.start - 1] = before + "\n"
+        made[splice.start : splice.end] = splice.replacement
+    return made
 
 
 # What every refusal over a spelling ends on.
@@ -367,10 +376,13 @@ def _replace(lines: list[str], mapping: Any, variable: str, value: Any) -> _Spli
     _require_lines(mapping)
     key_line, key_column = mapping.lc.key(variable)
     end = _value_end(lines, key_line, key_column)
+    kept = _where_it_differs(lines, key_line, key_column, end, value)
+    if kept is not None:
+        return _Splice(key_line, end, kept)
     head, tail = _around(lines, key_line, key_column)
 
-    # A block list or a block scalar goes whole, and the new value is written
-    # in its place, with what the first line said beside the key.
+    # What could not be changed entry by entry goes whole, and the new value is
+    # written in its place, with what the first line said beside the key.
     # A mapping or a list replacing a value written on the key's line, such
     # as `cluster_containers: {}` once its last workload has gone, is written
     # as a block in its place: put after the key, it would not be YAML.
@@ -379,6 +391,174 @@ def _replace(lines: list[str], mapping: Any, variable: str, value: Any) -> _Spli
         return _Splice(key_line, end, [f"{first.rstrip()}{tail}\n", *rest])
 
     return _Splice(key_line, end, [f"{head} {_scalar(value)}{tail}\n"])
+
+
+def _where_it_differs(
+    lines: list[str], key_line: int, key_column: int, end: int, value: Any
+) -> list[str] | None:
+    """The lines of a variable, changed only in the entries that differ.
+
+    None where that cannot be done: the value holds nothing of the new one, or
+    is written in a way whose entries have no lines of their own. The caller
+    then writes it whole, which is right for any spelling and costs the layout.
+
+    The result is read back before it is trusted, so a layout nobody foresaw
+    ends in that second case rather than on a wrong value.
+    """
+    block = lines[key_line:end]
+    held = _reread("".join(block))
+    if not isinstance(held, dict) or len(held) != 1:
+        # An alias to an anchor written elsewhere in the file is one way here.
+        return None
+    [(variable, current)] = held.items()
+    if _same(current, value):
+        return block
+
+    found = _nodes("".join(block)).get((0, key_column))
+    splices = _differences(block, found[1], current, value) if found else None
+    if splices is None:
+        return None
+    made = _spliced(block, splices)
+    return made if _same(_reread("".join(made)), {variable: value}) else None
+
+
+def _same(one: Any, other: Any) -> bool:
+    """Equal and of one kind all the way down: `1`, `'1'` and `true` are three."""
+    if isinstance(one, dict) and isinstance(other, dict):
+        return len(one) == len(other) and all(
+            _same(a, b) and _same(one[a], other[b])
+            for a, b in zip(sorted(one, key=repr), sorted(other, key=repr), strict=True)
+        )
+    if isinstance(one, list) and isinstance(other, list):
+        return len(one) == len(other) and all(
+            _same(a, b) for a, b in zip(one, other, strict=True)
+        )
+    if isinstance(one, str) and isinstance(other, str):
+        # ruamel hands out strings of its own classes, which remember a quote.
+        return str(one) == str(other)
+    return type(one) is type(other) and bool(one == other)
+
+
+def _differences(
+    lines: list[str], node: Any, current: Any, value: Any
+) -> list[_Splice] | None:
+    """What takes the entries of `node` from one value to the other."""
+    if not isinstance(node, pyyaml.CollectionNode) or node.flow_style:
+        return None
+    if not current or not value or len(node.value) != len(current):
+        return None
+    if isinstance(current, list) and isinstance(value, list):
+        return _items(lines, node, current, value)
+    if isinstance(current, dict) and isinstance(value, dict):
+        return _keys(lines, node, current, value)
+    return None
+
+
+def _items(
+    lines: list[str], node: Any, current: list[Any], value: list[Any]
+) -> list[_Splice] | None:
+    """The entries of a block list, those at both ends that agree left alone."""
+    column = node.start_mark.column
+    if not all(_opens(lines, item, column) for item in node.value):
+        return None
+
+    shortest = min(len(current), len(value))
+    first = 0
+    while first < shortest and _same(current[first], value[first]):
+        first += 1
+    last = 0
+    while last < shortest - first and _same(current[-1 - last], value[-1 - last]):
+        last += 1
+    old = node.value[first : len(current) - last]
+    was = current[first : len(current) - last]
+    new = value[first : len(value) - last]
+
+    if len(old) == len(new) and all(
+        isinstance(a, dict) and isinstance(b, dict)
+        for a, b in zip(was, new, strict=True)
+    ):
+        made: list[_Splice] = []
+        for item, before, after in zip(old, was, new, strict=True):
+            inside = _differences(lines, item, before, after)
+            if inside is None:
+                inside = [_Splice(*_extent(item), _entries([after], column))]
+            made.extend(inside)
+        return made
+
+    if not first and not last:
+        return None
+    written = _entries(new, column)
+    if old:
+        # The first of the entries that go gives its place to the new ones.
+        start, stop = _extent(old[0])
+        return [
+            _Splice(start, stop, written),
+            *(_Splice(*_extent(item), []) for item in old[1:]),
+        ]
+    at = _extent(node.value[first - 1])[1] if first else _extent(node.value[0])[0]
+    return [_Splice(at, at, written)]
+
+
+def _keys(
+    lines: list[str], node: Any, current: dict[Any, Any], value: dict[Any, Any]
+) -> list[_Splice] | None:
+    """The entries of a block mapping: changed, taken out, then added."""
+    column = node.start_mark.column
+    made: list[_Splice] = []
+    for (key, held), name in zip(node.value, current, strict=True):
+        line = key.start_mark.line
+        before = lines[line][:column]
+        if key.start_mark.column != column or before.strip(" -"):
+            return None
+        end = max(_last_line(held), line) + 1
+        if name not in value:
+            if before.strip():
+                # The line also opens an entry of the list around this mapping.
+                return None
+            made.append(_Splice(line, end, []))
+        elif not _same(current[name], value[name]):
+            inside = _differences(lines, held, current[name], value[name])
+            if inside is None:
+                _, tail = _around(lines, line, column)
+                opening, *rest = _pair(name, value[name], column)
+                opening = f"{before}{opening.strip()}{tail}\n"
+                inside = [_Splice(line, end, [opening, *rest])]
+            made.extend(inside)
+    if not any(name in value for name in current):
+        return None
+
+    bottom = max(max(_last_line(held), key.start_mark.line) for key, held in node.value)
+    added = [name for name in value if name not in current]
+    made.append(
+        _Splice(
+            bottom + 1,
+            bottom + 1,
+            [line for name in added for line in _pair(name, value[name], column)],
+        )
+    )
+    return made
+
+
+def _opens(lines: list[str], item: Any, column: int) -> bool:
+    """Whether an entry of a list starts on the line of its dash, alone there."""
+    mark = item.start_mark
+    before = lines[mark.line][: mark.column]
+    return before.startswith(" " * column + "-") and not before[column + 1 :].strip()
+
+
+def _extent(item: Any) -> tuple[int, int]:
+    """The lines of one entry, without the comments around it."""
+    return item.start_mark.line, _last_line(item) + 1
+
+
+def _entries(values: list[Any], column: int) -> list[str]:
+    """Entries of a list as YAML, their dashes at `column`."""
+    return _emit("items", values, column - 2)[1:] if values else []
+
+
+def _pair(name: Any, value: Any, column: int) -> list[str]:
+    """One entry of a mapping as YAML."""
+    return _emit(_as_ansible(name), value, column)
 
 
 def _insert(lines: list[str], mapping: Any, variable: str, value: Any) -> _Splice:
