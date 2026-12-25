@@ -22,7 +22,14 @@ What is left behind:
 
 - The guest's entry, in git, with its seed and no password in it.
 - The run's copy, on this node, carrying the hash while the play runs and the
-  original seed afterwards. The window is one run long.
+  original seed afterwards. The window is one run long, and one that the
+  machine went down under closes when the service starts again.
+- What `cloud_init_seed` builds from it, the user-data and the image. The role
+  leaves both in `/tmp/seapath_cloud_init` unless it is told where to build, so
+  a run carrying a password gives it a directory of its own, removed with the
+  hash.
+
+Both are readable by this service's account alone while they exist.
 
 The password itself is held nowhere at any point: it arrives on the request
 that launches the run, is hashed on the way in, and the plain text is gone when
@@ -34,6 +41,7 @@ run view shows.
 from __future__ import annotations
 
 import logging
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +57,13 @@ logger = logging.getLogger(__name__)
 
 SEED = "cloud_init"
 USERS = "users"
+
+# The role's own variable for where it builds, and the directory of the run it
+# is given.
+OUTPUT_VARIABLE = "cloud_init_seed_output_dir"
+_OUTPUT_DIRECTORY = "seed"
+
+_HASH = "hashed_passwd"
 
 
 class SeedRefused(ValueError):
@@ -113,7 +128,7 @@ def without_passwords(document: str) -> str:
     for guest, entry in _entries(document).items():
         seed = dict(entry.get(SEED) or {})
         users = [dict(user) for user in seed.get(USERS) or []]
-        kept = [user for user in users if "hashed_passwd" not in user]
+        kept = [user for user in users if _HASH not in user]
         if len(kept) == len(users):
             continue
         if kept:
@@ -127,6 +142,33 @@ def without_passwords(document: str) -> str:
     return edit(document, changes)
 
 
+def plant(directory: Path, inventory_file: Path, document: str) -> dict[str, str]:
+    """Put the hashes where this run reads them, for `uproot` to take back.
+
+    Returns the variable that has the role build the seed in the run's own
+    directory. It goes to the run and stays out of its record, since a relaunch
+    would send this run's directory back.
+    """
+    output = directory / _OUTPUT_DIRECTORY
+    output.mkdir(mode=0o700, exist_ok=True)
+    # The mode first, so the hash is never in a file anybody can read.
+    inventory_file.chmod(0o600)
+    inventory_file.write_text(document)
+    return {OUTPUT_VARIABLE: str(output)}
+
+
+def uproot(directory: Path, inventory_file: Path) -> None:
+    """Leave no hash in a run's directory. Never raises, as `wipe` does not."""
+    output = directory / _OUTPUT_DIRECTORY
+    if output.is_dir():
+        try:
+            shutil.rmtree(output)
+        except OSError:
+            logger.exception("Could not remove the seed built in %s", output)
+    if inventory_file.is_file():
+        wipe(inventory_file)
+
+
 def wipe(inventory_file: Path) -> bool:
     """Take the hashes out of a run's copy of the inventory, on disk.
 
@@ -138,6 +180,8 @@ def wipe(inventory_file: Path) -> bool:
     """
     try:
         document = inventory_file.read_text()
+        if _HASH not in document:
+            return False
         cleaned = without_passwords(document)
     except (OSError, UneditableInventory, ValueError):
         logger.exception("Could not read %s to wipe its hashes", inventory_file)

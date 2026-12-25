@@ -559,7 +559,16 @@ class RunService:
         return self._store.log(run_id)
 
     def reconcile(self) -> list[RunRecord]:
-        return self._store.reconcile()
+        recovered = self._store.reconcile()
+        # A run the machine went down under never reached its own end, which is
+        # where the hashes of a root password are wiped. Every run is looked
+        # at, since one cut short under an earlier version still holds its own.
+        for directory in self._store.directories():
+            seed.uproot(
+                directory,
+                directory / staging.SITE_DIRECTORY / staging.INVENTORY_FILENAME,
+            )
+        return recovered
 
     def latency_results(self, run_id: str) -> list[cyclictest.CyclictestResult]:
         """The cyclictest histograms a run fetched, parsed.
@@ -975,19 +984,25 @@ class RunService:
         """
         record = prepared.record
         staged = prepared.staged
+        extra_vars = prepared.extra_vars
         try:
             # Under the lock, so the files it may rewrite are never moved
             # under a run that is reading them.
             self._before_launch()
             if prepared.seeded is not None:
                 self._seeded.add(record.id)
-                staged.inventory_file.write_text(prepared.seeded)
+                extra_vars = {
+                    **extra_vars,
+                    **seed.plant(
+                        prepared.directory, staged.inventory_file, prepared.seeded
+                    ),
+                }
             request = self._request(
                 record,
                 prepared.entry,
                 prepared.directory,
                 staged,
-                prepared.extra_vars,
+                extra_vars,
                 prepared.playbook,
                 prepared.limit,
             )
@@ -1064,9 +1079,9 @@ class RunService:
             logger.exception("The record of run %s could not be written", record.id)
 
     def _wipe_seed(self, record: RunRecord, inventory_file: Path) -> None:
-        """Take the root password hashes out of this run's own inventory."""
+        """Take the root password hashes out of this run's own files."""
         if record.id in self._seeded:
-            seed.wipe(inventory_file)
+            seed.uproot(self._store.directory(record.id), inventory_file)
             self._seeded.discard(record.id)
 
     # The queue

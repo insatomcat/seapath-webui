@@ -110,6 +110,12 @@ class RunStore:
     def directory(self, run_id: str) -> Path:
         return self._root / run_id
 
+    def directories(self) -> list[Path]:
+        """The directory of every run still kept."""
+        if not self._root.is_dir():
+            return []
+        return [entry for entry in self._root.iterdir() if entry.is_dir()]
+
     # Records
 
     def create(self, record: RunRecord) -> Path:
@@ -344,10 +350,8 @@ class RunStore:
         self.prune()
         # Every run has ended by now, the ones a reboot cut short included,
         # which never reached the end of their own run to be compacted.
-        if self._root.is_dir():
-            for entry in self._root.iterdir():
-                if entry.is_dir():
-                    self.compact(entry.name)
+        for entry in self.directories():
+            self.compact(entry.name)
         return recovered
 
     # Retention

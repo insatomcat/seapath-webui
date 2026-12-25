@@ -25,6 +25,7 @@ from app.runs.adapter import (
     RunOutcome,
     RunRequest,
 )
+from app.runs.models import RunState
 from tests.test_runs import (  # noqa: F401
     build,
     store,
@@ -340,3 +341,78 @@ def test_the_password_reaches_no_variable_of_the_record(
 
 def _guest(document: dict) -> dict:
     return document["VMs"]["hosts"]["guest1"]
+
+
+class RoleAdapter(WatchingAdapter):
+    """A run that leaves behind what `cloud_init_seed` leaves behind."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.modes: dict[str, int] = {}
+        self.built: Path | None = None
+
+    def execute(self, request: RunRequest, **handlers) -> RunOutcome:
+        self.modes["inventory"] = request.inventory_file.stat().st_mode & 0o777
+        where = request.extra_vars.get("cloud_init_seed_output_dir")
+        assert where, "the role builds the seed in /tmp, and nothing empties it"
+        self.built = Path(where)
+        self.modes["built"] = self.built.stat().st_mode & 0o777
+        (self.built / "guest1").mkdir()
+        (self.built / "guest1/user-data").write_text(request.inventory_file.read_text())
+        return super().execute(request, **handlers)
+
+
+def test_what_the_role_builds_the_seed_from_goes_with_the_run(
+    store,  # noqa: F811
+    declared,
+    trust,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    adapter = RoleAdapter()
+    service = build(store, declared, trust, adapter, tmp_path)
+
+    record = service.launch(
+        "deploy_vms_standalone", "alice", root_passwords={"guest1": PASSWORD}
+    )
+    finished = wait_for(service, record.id)
+
+    assert adapter.built is not None, finished.message
+    assert not adapter.built.exists()
+    # Nobody else on the machine reads the hash while the run goes either.
+    assert adapter.modes == {"inventory": 0o600, "built": 0o700}
+    # A relaunch does not send the directory of this run back.
+    assert "cloud_init_seed_output_dir" not in finished.variables
+
+
+def test_a_run_the_machine_rebooted_under_leaves_no_hash(
+    store,  # noqa: F811
+    declared,
+    trust,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    service = build(store, declared, trust, fake.FakeRunAdapter(), tmp_path)
+    record = service.launch(
+        "deploy_vms_standalone", "alice", root_passwords={"guest1": PASSWORD}
+    )
+    wait_for(service, record.id)
+    # As the disk holds it when the power goes: running, with the hash in the
+    # copy Ansible was reading and in what the role made of it.
+    copy = store.directory(record.id) / "site" / "inventory.yaml"
+    copy.write_text(seed.carrying_passwords(copy.read_text(), {"guest1": PASSWORD}))
+    built = store.directory(record.id) / "seed" / "guest1"
+    built.mkdir(parents=True)
+    (built / "user-data").write_text(copy.read_text())
+    cut = store.load(record.id)
+    cut.state = RunState.RUNNING
+    store.save(cut)
+
+    restarted = build(store, declared, trust, fake.FakeRunAdapter(), tmp_path)
+    restarted.reconcile()
+
+    held = [
+        path
+        for path in store.directory(record.id).rglob("*")
+        if path.is_file() and b"$6$" in path.read_bytes()
+    ]
+    assert held == []
+    assert store.load(record.id).state is RunState.INTERRUPTED
