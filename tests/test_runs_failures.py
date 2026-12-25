@@ -22,6 +22,8 @@ import pytest
 
 from app.core.errors import ApiError
 from app.runs import fake, staging
+from app.runs import service as run_service
+from app.runs.adapter import RunOutcome
 from app.runs.models import RunState
 from app.runs.store import RunLocked, RunStore
 from tests.test_runs import (  # noqa: F401
@@ -223,3 +225,98 @@ def test_a_lock_that_cannot_be_written_is_not_left_behind(
     store.acquire("20261010T010000")
     with pytest.raises(RunLocked, match="20261010T010000"):
         store.acquire("20261010T020000")
+
+
+class Unstoppable(GatedAdapter):
+    """Ansible on a machine that does not let this service stop it.
+
+    Runner sends its signal, ignores the refusal, and waits for the playbook to
+    end on its own. It then says `canceled` all the same, with a return code of
+    its own making.
+    """
+
+    def __init__(self, events: list[dict]) -> None:
+        super().__init__()
+        self._played = events
+
+    def execute(self, request, on_event, on_output, should_cancel) -> RunOutcome:
+        self.started.release()
+        gate = threading.Event()
+        self.gates.append(gate)
+        gate.wait(5)
+        for event in self._played:
+            on_event(event)
+        return RunOutcome(
+            return_code=254 if should_cancel() else 0, cancelled=should_cancel()
+        )
+
+
+@pytest.mark.parametrize(
+    ("events", "state"),
+    [
+        (fake.successful_run(), RunState.SUCCESS),
+        (fake.failed_run(), RunState.FAILED),
+        (fake.unreachable_run(), RunState.FAILED),
+        (fake.interrupted_run(), RunState.CANCELLED),
+    ],
+)
+def test_a_cancelled_run_that_played_to_its_end_says_how_it_ended(
+    store, inventory, trust, tmp_path, events, state  # noqa: F811
+) -> None:
+    adapter = Unstoppable(events)
+    service = build(store, inventory, trust, adapter, tmp_path)
+    record = service.launch("seapath_setup_main", "alice")
+    adapter.wait_started(1)
+
+    service.cancel(record.id)
+    adapter.release(0)
+
+    ended = wait_for(service, record.id)
+    assert ended.state is state
+    if state is RunState.CANCELLED:
+        assert ended.warnings == []
+        assert "stopped part way" in ended.message
+        return
+    # The page used to say the machines were left between two states.
+    assert "part way" not in (ended.message or "")
+    assert ended.warnings == [run_service.PLAYED_ON]
+    # Runner invents 254 for a run it was asked to cancel.
+    assert ended.return_code is None
+
+
+def test_a_run_that_goes_on_after_its_cancellation_says_so_while_it_does(
+    store, inventory, trust, tmp_path, monkeypatch  # noqa: F811
+) -> None:
+    monkeypatch.setattr(run_service, "_CANCEL_SECONDS", 0.0)
+    adapter = Unstoppable(fake.interrupted_run())
+    service = build(store, inventory, trust, adapter, tmp_path)
+    record = service.launch("seapath_setup_main", "alice")
+    adapter.wait_started(1)
+
+    service.cancel(record.id)
+    adapter.release(0)
+    wait_for(service, record.id)
+
+    notices = [e for e in store.events(record.id) if e["kind"] == "notice"]
+    # Once, whatever the number of events that follow.
+    assert len(notices) == 1
+    assert "still going" in notices[0]["message"]
+    # Where it can be stopped from.
+    assert "seapath-webui" in notices[0]["message"]
+
+
+def test_a_run_that_stops_when_asked_says_nothing_more(
+    store, inventory, trust, tmp_path  # noqa: F811
+) -> None:
+    adapter = Unstoppable(fake.interrupted_run())
+    service = build(store, inventory, trust, adapter, tmp_path)
+    record = service.launch("seapath_setup_main", "alice")
+    adapter.wait_started(1)
+
+    # Answered with the run, which goes on until the signal reaches it.
+    assert service.cancel(record.id).state is RunState.RUNNING
+    # What was on its way when the signal left still arrives.
+    adapter.release(0)
+    wait_for(service, record.id)
+
+    assert [e for e in store.events(record.id) if e["kind"] == "notice"] == []

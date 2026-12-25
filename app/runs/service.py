@@ -11,6 +11,7 @@ import random
 import re
 import shutil
 import threading
+import time
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -93,6 +94,13 @@ def _named(answers: dict[str, str]) -> str:
 # How often the record of a run going is written, at most. What the run did in
 # between is in its event stream, where each event is written as it comes.
 _RECORD_SECONDS = 1.0
+
+# How long a run may go on after its cancellation before the page says so. Runner
+# looks at the request every five seconds, and what Ansible had printed by then
+# still arrives.
+_CANCEL_SECONDS = 15.0
+
+PLAYED_ON = "This run was cancelled, and Ansible played it to its end all the same."
 
 
 class PlaybookAvailability(BaseModel):
@@ -257,7 +265,8 @@ class RunService:
         # The other machines of the inventory, asked whether a run is going
         # there once this node holds its own lock. See `app.runs.elsewhere`.
         self._peers = peers or NoPeers()
-        self._cancelled: set[str] = set()
+        # When each cancellation was asked for, by the run it is about.
+        self._cancelled: dict[str, float] = {}
         self._finished: list[Callable[[RunRecord], None]] = []
         # The runs whose own copy of the inventory was given a root password,
         # so that the copy is wiped when they end. Held here rather than on the
@@ -891,7 +900,7 @@ class RunService:
             self._step_back(prepared, elsewhere)
         else:
             self._store.discard(record.id)
-            self._cancelled.discard(record.id)
+            self._cancelled.pop(record.id, None)
             self._give_back(record)
             raise ApiError(
                 "run_in_progress",
@@ -1297,7 +1306,7 @@ class RunService:
             self._dispatching()
         self._audit_queued(prepared, 1)
         if record.id in self._cancelled:
-            self._cancelled.discard(record.id)
+            self._cancelled.pop(record.id, None)
             self.cancel(record.id)
 
     def _held_back(self, prepared: _Prepared, elsewhere: Elsewhere) -> None:
@@ -1439,9 +1448,9 @@ class RunService:
             raise ApiError(
                 "run_finished", f"Run {run_id} is already {going.state.value}.", 409
             )
-        self._cancelled.add(run_id)
+        self._cancelled.setdefault(run_id, time.monotonic())
         audit_event("run.cancel_requested", run=run_id)
-        return record
+        return going
 
     def undeclared(self, playbook_id: str, names: builtins.list[str]) -> str | None:
         """Why the installed collection would ignore one of these variables.
@@ -1672,15 +1681,16 @@ class RunService:
         run_progress = RunProgress()
         record.progress = run_progress
         recorder = _Recorder(self._store, record)
+        told = threading.Event()
 
         # A trace the disk refuses is a hole in the trace. Raised from here it
         # would end the run, or record as failed one that converged everything.
         def on_event(event: dict) -> None:
             with recorder.moving():
                 progress.apply_event(run_progress, event)
-            summary = progress.summarise(event)
+            summaries = [progress.summarise(event), self._still_going(record, told)]
             try:
-                if summary is not None:
+                for summary in filter(None, summaries):
                     self._store.append_event(record.id, summary)
             except OSError as error:
                 logger.warning("An event of run %s was not kept: %s", record.id, error)
@@ -1699,9 +1709,14 @@ class RunService:
                 on_output=on_output,
                 should_cancel=lambda: record.id in self._cancelled,
             )
-            record.return_code = outcome.return_code
+            played_on = outcome.cancelled and run_progress.final_status_seen
+            # Runner's own code for a run it was asked to cancel says nothing of
+            # how the playbook ended.
+            record.return_code = None if played_on else outcome.return_code
             record.state = self._final_state(outcome, run_progress)
             record.message = self._final_message(record, outcome)
+            if played_on:
+                record.warnings = [*record.warnings, PLAYED_ON]
         except Exception as error:  # pragma: no cover - defensive
             logger.exception("Run %s raised", record.id)
             record.state = RunState.FAILED
@@ -1720,7 +1735,7 @@ class RunService:
             record.followups = bool(self._finished)
             self._keep(record)
             self._give_back(record)
-            self._cancelled.discard(record.id)
+            self._cancelled.pop(record.id, None)
             self._store.compact(record.id)
             audit_event("run.finished", run=record.id, state=record.state.value)
         for callback in self._finished:
@@ -1732,10 +1747,41 @@ class RunService:
             record.followups = False
             self._keep(record)
 
+    def _still_going(
+        self, record: RunRecord, told: threading.Event
+    ) -> dict[str, Any] | None:
+        """The line that says a cancellation did not stop this run, once.
+
+        Runner sends one signal and ignores its refusal, so an event that comes
+        this long after is the only sign that the machines are still being
+        changed.
+        """
+        asked = self._cancelled.get(record.id)
+        if asked is None or told.is_set():
+            return None
+        if time.monotonic() - asked < _CANCEL_SECONDS:
+            return None
+        told.set()
+        logger.warning("Run %s goes on after its cancellation", record.id)
+        return {
+            "kind": "notice",
+            "message": (
+                "This run was cancelled and Ansible is still going. It plays to "
+                "its end unless seapath-webui is restarted on "
+                f"{self._hostname}, which stops it."
+            ),
+        }
+
     @staticmethod
     def _final_state(outcome, run_progress: RunProgress) -> RunState:
         if outcome.cancelled:
-            return RunState.CANCELLED
+            if not run_progress.final_status_seen:
+                return RunState.CANCELLED
+            # It played to its end, so the recap says how it went.
+            hosts = run_progress.hosts.values()
+            if any(host.failed or host.unreachable for host in hosts):
+                return RunState.FAILED
+            return RunState.SUCCESS
         if outcome.error:
             return RunState.FAILED
         # The rule that matters. A run that ends without Ansible's recap did

@@ -267,7 +267,7 @@ default route.
 | GET | `/runs/{id}` | Status, inventory commit, the variables it was launched with, per host result, command line used, and `followups`, true while what listens for the end of the run is still acting on it (a deployment run forgetting how it created its guests, see [D50](decisions.md#d50)) |
 | GET | `/runs/{id}/events` | Server sent events, one per Ansible task event, each host result carrying the seconds it took |
 | GET | `/runs/{id}/log` | What Ansible has printed so far, for download, whole once the run has ended |
-| POST | `/runs/{id}/cancel` | Best effort, and honest that a cancelled convergence leaves a partial state |
+| POST | `/runs/{id}/cancel` | Best effort, and honest that a cancelled convergence leaves a partial state. A run that goes on 15 seconds after it says so in its events, as a `notice`, and one that played to its end is `success` or `failed` with a warning |
 
 `GET /playbooks` answers on a machine where nothing can run. A node with no
 inventory, no self trust, or no `ansible` account at all still gets the whole

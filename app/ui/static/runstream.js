@@ -92,6 +92,9 @@ const RunStream = (function () {
       // Ansible's own recap. Printing the word and dropping the numbers left a
       // heading with nothing under it at the end of every run.
       line.textContent = "RECAP  " + recapLine(payload.stats);
+    } else if (payload.kind === "notice") {
+      // Said by this service rather than by Ansible.
+      line.textContent = payload.message;
     } else {
       return;
     }

@@ -28,9 +28,11 @@ Wants=network-online.target
 Image=docker.io/insatomcat/seapath-webui:0.3.267
 ContainerName=seapath-webui
 Network=host
-# Nothing here gains a privilege by running a program: the service is root in
-# its container already, and what it changes on a machine goes through SSH.
-NoNewPrivileges=true
+# No `NoNewPrivileges` here. Under `crun`, the runtime a Debian 13 node gets with
+# podman, it leaves the container under two AppArmor labels at once, and the
+# profile of the containers then refuses the signals this service sends to what
+# it started: a cancelled run goes on. It would protect nothing, since every
+# process of this container is root in it already.
 
 # Service state: PKI, session secret, and from M1 the SSH keys, the run traces
 # and the artefact store, which holds the VM images and archives an inventory

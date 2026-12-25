@@ -224,3 +224,25 @@ def test_a_failing_task_is_reported_with_its_reason(tmp_path: Path) -> None:
     assert failures
     assert failures[0]["message"] == "eno1 does not exist"
     assert failures[0]["host"] == "testhost"
+
+
+def test_a_signal_the_machine_refuses_leaves_the_playbook_to_its_end(
+    request_for: RunRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # What the service reads to tell it apart from a run that was stopped:
+    # Runner says `canceled` in both cases, and only this one has a recap.
+    def refused(*args) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("ansible_runner.runner.os.killpg", refused)
+    events: list[dict] = []
+    outcome = AnsibleRunnerAdapter().execute(
+        request_for,
+        on_event=events.append,
+        on_output=lambda _: None,
+        should_cancel=lambda: True,
+    )
+
+    assert outcome.cancelled is True
+    assert outcome.return_code == 254
+    assert "playbook_on_stats" in [event["event"] for event in events]

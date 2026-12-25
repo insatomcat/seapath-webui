@@ -324,8 +324,13 @@ def test_the_container_is_not_handed_libvirt() -> None:
     assert not any("libvirt" in source for source in _SOURCES)
 
 
-def test_nothing_in_the_container_can_gain_a_privilege() -> None:
-    assert "NoNewPrivileges=true" in _QUADLET.splitlines()
+def test_the_service_can_stop_what_it_starts() -> None:
+    # Under `crun`, which a Debian 13 node gets with podman, this option leaves
+    # the container under two AppArmor labels at once, and the profile of the
+    # containers then refuses every signal the service sends. A cancelled run
+    # went on converging the machines. 0.3.255 to 0.3.267 carried it.
+    options = [line.split("=")[0] for line in _QUADLET.splitlines()]
+    assert "NoNewPrivileges" not in options
 
 
 def test_no_dependency_is_shipped_that_nothing_uses() -> None:

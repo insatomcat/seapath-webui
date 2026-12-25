@@ -300,3 +300,18 @@ test("a history that cannot be read says so", async (t) => {
   assert.equal(page.text("banner"), "no history");
   assert.deepEqual(page.errors, []);
 });
+
+test("what the service says about a run is a line of its stream", async (t) => {
+  const page = await watching(t);
+  const [stream] = page.streams;
+  stream.opens();
+
+  stream.says(task("one"), { kind: "notice", message: "Ansible is still going." });
+
+  const lines = [...page.element("run-watch-stream").children];
+  assert.deepEqual(
+    lines.map((line) => line.textContent),
+    ["TASK  one", "Ansible is still going."]
+  );
+  assert.equal(lines[1].classList.contains("stream-notice"), true);
+});

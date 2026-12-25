@@ -24,6 +24,8 @@ files = ["app"]
 plugins = ["pydantic.mypy"]
 warn_unused_ignores = true
 warn_redundant_casts = true
+# A name one branch never sets is a run that cannot be cancelled.
+enable_error_code = ["possibly-undefined"]
 
 [[tool.mypy.overrides]]
 module = ["ansible_runner.*", "lxml.*", "pam", "jmespath"]

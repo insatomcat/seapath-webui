@@ -1773,6 +1773,11 @@ button.secondary {
   color: var(--accent);
 }
 
+.stream-notice {
+  margin-top: 0.4rem;
+  color: var(--bad);
+}
+
 .outcome-changed {
   color: var(--warn);
 }
