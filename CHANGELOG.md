@@ -19,6 +19,11 @@ Dates are the date of the release commit. The milestones these versions belong
 to are described in [README.md](README.md), and what remains to be checked on
 real hardware is in [docs/validation.md](docs/validation.md).
 
+## 0.3.254 - 2026-12-25
+
+- fix: a page saves against the commit its text was read at
+- fix: a run names the commit of the tree it plays
+
 ## 0.3.253 - 2026-12-25
 
 - fix: one writer at a time on the inventory
