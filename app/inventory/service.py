@@ -618,8 +618,8 @@ class InventoryService:
                 "to declare a guest in.",
                 [],
             )
-        previous = guest_entry(document, name) if replace else None
         try:
+            previous = guest_entry(document, name) if replace else None
             edited = add_guest(document, name, variables, group, replace=replace)
         except GuestDeclared as error:
             raise GuestExists(str(error), []) from error
@@ -1069,6 +1069,9 @@ def field_changes(
             field: getattr(node, field)
             for field in _EDITABLE
             if getattr(node, field) != getattr(before, field)
+            # A value nobody could read reads as the default, so giving it the
+            # default is a change of the file and of nothing else.
+            or (field in before.extra and field not in node.extra)
         }
         # A variable this model knows nothing about, changed deliberately. The
         # image of this service is the one that exists: it has no form field,
@@ -1081,7 +1084,7 @@ def field_changes(
                 if before.extra.get(variable) != value
             }
         )
-        dropped = sorted(set(before.extra) - set(node.extra))
+        dropped = sorted(set(before.extra) - set(node.extra) - set(fields))
         if dropped:
             raise RefusedWrite(
                 f"Removing {', '.join(dropped)} from {name} is an edit to the "

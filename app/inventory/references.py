@@ -214,7 +214,8 @@ def _workload_paths(spec: Any) -> Iterator[str]:
     """
     if not isinstance(spec, dict) or spec.get("state", "present") != "present":
         return
-    found: list[Any] = list(spec.get("quadlets") or [])
+    quadlets = spec.get("quadlets")
+    found: list[Any] = list(quadlets) if isinstance(quadlets, list) else []
     images = spec.get("images")
     for image in images if isinstance(images, list) else []:
         if isinstance(image, dict):
@@ -243,7 +244,7 @@ def _locate(host: str, variable: Variable, value: str, roots: Roots) -> Referenc
 
     if value.startswith("/") or value.startswith("~"):
         path = Path(os.path.expanduser(value))
-        reference.found = path.exists()
+        reference.found = _exists(path)
         reference.where = Where.NODE if reference.found else None
         reference.resolved = str(path)
         return reference
@@ -316,9 +317,21 @@ def _first_existing(root: Path, value: str) -> Path | None:
         if candidate.parts and candidate.parts[0] == "..":
             continue
         path = root / candidate
-        if path.exists():
+        if _exists(path):
             return path
     return None
+
+
+def _exists(path: Path) -> bool:
+    """Whether the path is there, as far as this service may look.
+
+    `Path.exists` raises over a folder it may not enter. This answers no, which
+    is what a run reading the file as this account would find.
+    """
+    try:
+        return path.exists()
+    except OSError:
+        return False
 
 
 def _in_a_role(collection: Path, value: str) -> Path | None:
@@ -331,6 +344,10 @@ def _in_a_role(collection: Path, value: str) -> Path | None:
     if not roles.is_dir():
         return None
     for dirname in _DIRNAMES:
-        for path in sorted(roles.glob(f"*/{dirname}/{value}")):
-            return path
+        # Joined rather than globbed: the value is a name, and a star in it
+        # would be read as a pattern.
+        for role in sorted(roles.iterdir()):
+            path = role / dirname / value
+            if _exists(path):
+                return path
     return None

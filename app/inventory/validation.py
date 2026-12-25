@@ -37,6 +37,9 @@ from app.inventory.model import (
 # not merely a valid Ansible label.
 _HOSTNAME = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", re.IGNORECASE)
 
+_CPU_RANGE = re.compile(r"([0-9]+)(?:-([0-9]+))?")
+_ISOLCPUS_FLAGS = frozenset({"nohz", "domain", "managed_irq"})
+
 _GRUB_HASH_PREFIX = "grub.pbkdf2."
 
 
@@ -89,10 +92,12 @@ def validate(inventory: Inventory) -> ValidationResult:
 
     for name, node in inventory.hosts.items():
         findings.extend(_validate_host(name, node))
+        findings.extend(_validate_machine_shapes(name, node))
 
     findings.extend(_validate_across_hosts(inventory))
     findings.extend(_validate_guests(inventory))
     findings.extend(_validate_guest_networks(inventory))
+    findings.extend(_validate_guest_force(inventory))
     return ValidationResult(findings=findings)
 
 
@@ -143,6 +148,70 @@ _GUEST_SHAPES = {
     "cloud_init": "a mapping of cloud-config keys",
     "bridges": "a list of interfaces, each with a name and a MAC",
 }
+
+
+def _validate_guest_force(inventory: Inventory) -> list[Finding]:
+    """A no written between quotes, which Ansible takes for a yes.
+
+    The deployment roles destroy and recreate a guest `when` its `force` is
+    true, and a condition holds for any text that is not empty. An error rather
+    than a warning: the guest it recreates may be running.
+    """
+    return [
+        Finding(
+            level=Level.ERROR,
+            rule="force_is_not_quoted",
+            host=name,
+            field="force",
+            message=(
+                f"force on {name} is the text {guest.extra['force']!r}, which "
+                "Ansible reads as a yes: a deployment would destroy the guest "
+                "and create it again. Write it without quotes."
+            ),
+        )
+        for name, guest in inventory.guests.items()
+        if "force" in guest.extra
+    ]
+
+
+# The machine variables this service reads as something else than text, found
+# in `extra` by the same arrangement.
+_MACHINE_SHAPES = {
+    "subnet": "a prefix length from 1 to 32, such as 24",
+    "ptp_domain_number": "a number from 0 to 255",
+    "dns_servers": "an address or a list of addresses",
+    "ntp_servers": "an address or a list of addresses",
+}
+
+
+def _validate_machine_shapes(name: str, node: NodeConfig) -> list[Finding]:
+    """A value of the wrong kind, named with the kind it takes.
+
+    A template is a warning: Ansible evaluates it and this service does not, so
+    the pages show the default in its place and the run is unaffected.
+    """
+    findings: list[Finding] = []
+    for variable, shape in _MACHINE_SHAPES.items():
+        if variable not in node.extra:
+            continue
+        value = node.extra[variable]
+        template = isinstance(value, str) and "{{" in value
+        findings.append(
+            Finding(
+                level=Level.WARNING if template else Level.ERROR,
+                rule="variable_is_readable",
+                host=name,
+                field=variable,
+                message=(
+                    f"{variable} is the template {value!r}, which Ansible "
+                    "evaluates and this service does not. The pages show it as "
+                    "if it were not set."
+                    if template
+                    else f"{variable} is {value!r}, and it takes {shape}."
+                ),
+            )
+        )
+    return findings
 
 
 def _validate_guest_networks(inventory: Inventory) -> list[Finding]:
@@ -431,7 +500,7 @@ def _validate_isolcpus(name: str, node: NodeConfig) -> list[Finding]:
         ]
 
     isolated = parse_cpu_list(node.isolcpus)
-    if not isolated:
+    if not isolated or _unread_cpus(node.isolcpus):
         return [
             Finding(
                 level=Level.ERROR,
@@ -460,6 +529,26 @@ def _validate_isolcpus(name: str, node: NodeConfig) -> list[Finding]:
     return []
 
 
+def _unread_cpus(raw: str) -> list[str]:
+    """The parts of a CPU list that are neither CPUs nor a flag of `isolcpus=`.
+
+    `parse_cpu_list` leaves out what it cannot read, which suits a reading of
+    the kernel's own files. Here it would accept `4-7,8-x`, show four isolated
+    CPUs, and hand the machine a list the kernel refuses.
+    """
+    parts = [part.strip() for part in raw.split(",")]
+    return [
+        part
+        for part in parts
+        if part and part not in _ISOLCPUS_FLAGS and not _is_cpu_range(part)
+    ]
+
+
+def _is_cpu_range(part: str) -> bool:
+    found = _CPU_RANGE.fullmatch(part)
+    return found is not None and int(found[1]) <= int(found[2] or found[1])
+
+
 def _validate_across_hosts(inventory: Inventory) -> list[Finding]:
     """One address, one host, guests included.
 
@@ -477,7 +566,9 @@ def _validate_across_hosts(inventory: Inventory) -> list[Finding]:
         if guest.ansible_host
     ]
     for name, address in addressed:
-        owner = seen.get(address)
+        # Compared as addresses: IPv6 has several spellings for one.
+        written = str(_address(address) or address)
+        owner = seen.get(written)
         if owner is not None:
             findings.append(
                 Finding(
@@ -491,7 +582,7 @@ def _validate_across_hosts(inventory: Inventory) -> list[Finding]:
                     ),
                 )
             )
-        seen[address] = name
+        seen[written] = name
     return findings
 
 

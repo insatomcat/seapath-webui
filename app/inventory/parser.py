@@ -73,6 +73,10 @@ _MODELLED_GUEST = frozenset(
 )
 
 
+# What Ansible's own `boolean` takes for a no.
+_NO = frozenset({"n", "no", "off", "0", "false", "f", "0.0"})
+
+
 class InvalidInventory(Exception):
     """The file is not an inventory this service can work with."""
 
@@ -101,6 +105,7 @@ def _parse(document: str) -> Inventory:
         raise InvalidInventory(f"The inventory is not valid YAML: {error}") from error
     if not isinstance(loaded, dict):
         raise InvalidInventory("The inventory must be a mapping of groups.")
+    _check_names(loaded)
 
     resolved = resolve(loaded)
     if not resolved:
@@ -145,6 +150,39 @@ def _parse(document: str) -> Inventory:
     )
 
 
+def _check_names(loaded: dict[Any, Any]) -> None:
+    """Every group, host and variable is named by text.
+
+    YAML reads `123:` as a number and `yes:` as a boolean, and Ansible refuses
+    both, with the advice given here. Everything after this sorts and matches
+    names, so this is also where a group that holds itself is stopped.
+    """
+
+    def named(kind: str, names: Any) -> None:
+        for name in names if isinstance(names, dict) else ():
+            if not isinstance(name, str):
+                raise InvalidInventory(
+                    f"{name!r} is the name of a {kind}, and YAML does not read "
+                    "it as text. Write it between quotes."
+                )
+
+    def read(bodies: Any, above: tuple[int, ...]) -> None:
+        named("group", bodies)
+        for name, body in bodies.items() if isinstance(bodies, dict) else ():
+            if not isinstance(body, dict):
+                continue
+            if id(body) in above:
+                raise InvalidInventory(f"The group {name} holds itself.")
+            named("variable", body.get("vars"))
+            hosts = body.get("hosts")
+            named("host", hosts)
+            for variables in hosts.values() if isinstance(hosts, dict) else ():
+                named("variable", variables)
+            read(body.get("children"), (*above, id(body)))
+
+    read(loaded, ())
+
+
 def _members(table: dict[str, Group], name: str) -> set[str]:
     """The hosts of a group and of every group below it."""
     seen: set[str] = set()
@@ -162,29 +200,45 @@ def _members(table: dict[str, Group], name: str) -> set[str]:
 
 def _node(name: str, variables: dict[str, Any], observers: set[str]) -> NodeConfig:
     known = {name: variables.get(name) for name in _MODELLED if name in variables}
+    # The four the model holds as something else than text. A value this
+    # service cannot read as that is left in `extra`, where the validation
+    # finds it and names it: the arrangement `_guest` has, for its reason.
+    subnet = _whole(known.get("subnet"), 1, 32)
+    domain = _whole(known.get("ptp_domain_number"), 0, 255)
+    dns = _servers(known.get("dns_servers"))
+    ntp = _as_list(known.get("ntp_servers"))
+    unread = {
+        name
+        for name, value in (
+            ("subnet", subnet),
+            ("ptp_domain_number", domain),
+            ("dns_servers", dns),
+            ("ntp_servers", ntp),
+        )
+        if value is None and known.get(name) is not None
+    }
     extra = {
         name: value
         for name, value in variables.items()
-        if name not in _MODELLED and name not in FIXED_HOST_VAR_NAMES
+        if (name not in _MODELLED or name in unread)
+        and name not in FIXED_HOST_VAR_NAMES
         # The aliases are derived from ptp_domain_number by the renderer, so
         # keeping them would duplicate them on the next write.
         and name not in PTP_DOMAIN_ALIASES
     }
 
-    dns = known.get("dns_servers")
-    ntp = known.get("ntp_servers")
     return NodeConfig(
         # The role is a group membership, not a variable: that is how the
         # reference inventory expresses it, and how the playbooks read it.
         role=Role.OBSERVER if name in observers else Role.HYPERVISOR,
         ansible_host=str(known.get("ansible_host") or ""),
         network_interface=str(known.get("network_interface") or ""),
-        subnet=int(known.get("subnet") or 24),
+        subnet=subnet or 24,
         gateway_addr=_optional_str(known.get("gateway_addr")),
-        dns_servers=_as_list(dns),
+        dns_servers=dns or [],
         ptp_interface=_optional_str(known.get("ptp_interface")),
-        ptp_domain_number=_optional_int(known.get("ptp_domain_number")),
-        ntp_servers=_as_list(ntp),
+        ptp_domain_number=domain,
+        ntp_servers=ntp or [],
         admin_user=_optional_str(known.get("admin_user")),
         grub_password=_optional_str(known.get("grub_password")),
         isolcpus=_optional_str(known.get("isolcpus")),
@@ -213,14 +267,21 @@ def _guest(variables: dict[str, Any], deployment: Mode | None) -> Guest:
     for name, read in (("bridges", bridges), ("cloud_init", cloud_init)):
         if read is None and name in variables:
             modelled.discard(name)
+    force = variables.get("force", False)
+    if _says_no(force):
+        # Read as Ansible reads it, and kept so the validation can say so.
+        modelled.discard("force")
+    enable = variables.get("enable", True)
 
     return Guest(
         deployment=deployment,
         vm_disk=_optional_str(variables.get("vm_disk")),
         vm_template=_optional_str(variables.get("vm_template")),
         xml_path=_optional_str(variables.get("xml_path")),
-        force=bool(variables.get("force", False)),
-        enable=bool(variables.get("enable", True)),
+        force=bool(force),
+        # The role hands it to a module that takes a boolean, and a module
+        # reads one out of text.
+        enable=bool(enable) and not _says_no(enable),
         ansible_host=_optional_str(variables.get("ansible_host")),
         bridges=bridges or [],
         cloud_init=cloud_init,
@@ -246,20 +307,39 @@ def _group_hosts(group: Any) -> dict[str, Any]:
     return hosts if isinstance(hosts, dict) else {}
 
 
-def _as_list(value: Any) -> list[str]:
-    if value is None:
-        return []
+def _says_no(value: Any) -> bool:
+    """Text that spells a no, in the words Ansible takes for one."""
+    return isinstance(value, str) and value.strip().lower() in _NO
+
+
+def _servers(value: Any) -> list[str] | None:
+    """Several addresses in one text are several servers.
+
+    `network_resolved` passes a text to `DNS=` as it is, and that setting takes
+    a list separated by spaces.
+    """
+    if isinstance(value, str) and "{{" not in value:
+        return value.split()
+    return _as_list(value)
+
+
+def _as_list(value: Any) -> list[str] | None:
+    """A list of texts, one text alone included, or None where it is neither."""
     if isinstance(value, str):
         return [value]
-    return [str(item) for item in value]
+    return [str(item) for item in value] if isinstance(value, list) else None
 
 
 def _optional_str(value: Any) -> str | None:
     return None if value is None else str(value)
 
 
-def _optional_int(value: Any) -> int | None:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
+def _whole(value: Any, lowest: int, highest: int) -> int | None:
+    """A whole number within these bounds, or None where it is not one."""
+    if not isinstance(value, int | str) or isinstance(value, bool):
         return None
+    try:
+        number = int(value)
+    except ValueError:
+        return None
+    return number if lowest <= number <= highest else None

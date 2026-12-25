@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 
 from app.inventory.editor import Scope
 from app.inventory.model import GUEST_GROUP
-from app.inventory.resolve import Group, depths, groups, members, resolve
+from app.inventory.resolve import Group, Rank, groups, members, precedence, resolve
 
 INTERFACE = "ptp_interface"
 VLAN = "ptp_vlanid"
@@ -194,7 +194,7 @@ def plan(document: str, setup: PtpSetup) -> PtpPlan:
     writes: dict[Scope, dict[str, Any]] = {}
     removals: dict[str, list[str]] = {}
     intended: dict[str, dict[str, Any]] = {host: {} for host in targets}
-    ordering = depths(table)
+    ordering = precedence(table)
 
     def write(scope: Scope, variable: str, value: Any) -> None:
         held = writes.setdefault(scope, {})
@@ -269,7 +269,7 @@ def plan(document: str, setup: PtpSetup) -> PtpPlan:
 
 def _dictionary_scope(
     table: dict[str, Group],
-    ordering: dict[str, int],
+    ordering: dict[str, Rank],
     resolved: dict[str, dict[str, Any]],
     targets: list[str],
     host: str,
@@ -306,7 +306,7 @@ def _dictionary_scope(
 
 def _refuse_shadows(
     table: dict[str, Group],
-    ordering: dict[str, int],
+    ordering: dict[str, Rank],
     targets: list[str],
     variable: str,
     group: str,
@@ -331,19 +331,19 @@ def _source(table: dict[str, Group], host: str, variable: str) -> Scope | None:
     """Where the value this machine receives is written, the way Ansible picks."""
     if variable in _own(table, host):
         return Scope("host", host)
-    ordering = depths(table)
+    ordering = precedence(table)
     containing = sorted(
         (
             group
             for group in table.values()
             if host in members(table, group.name) and variable in group.variables
         ),
-        key=lambda group: (ordering[group.name], group.name),
+        key=lambda group: ordering[group.name],
     )
     return Scope("group", containing[-1].name) if containing else None
 
 
-def _overrides(ordering: dict[str, int], source: Scope, base: Scope) -> bool:
+def _overrides(ordering: dict[str, Rank], source: Scope, base: Scope) -> bool:
     """Whether a value written on `source` wins over one written on `base`."""
     if source == base:
         return False
@@ -351,7 +351,7 @@ def _overrides(ordering: dict[str, int], source: Scope, base: Scope) -> bool:
         return True
     if not base.is_group:
         return False
-    return (ordering[source.name], source.name) > (ordering[base.name], base.name)
+    return ordering[source.name] > ordering[base.name]
 
 
 def _own(table: dict[str, Group], host: str) -> dict[str, Any]:

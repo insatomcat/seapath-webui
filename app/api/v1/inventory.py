@@ -16,7 +16,7 @@ from typing import Any
 import yaml
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.auth import Role, User
 from app.core.errors import ApiError
@@ -26,7 +26,7 @@ from app.inventory.assistance import Assistance
 from app.inventory.discovery import Discovery
 from app.inventory.files import StoredFile, UnsafePath
 from app.inventory.grub import hash_password
-from app.inventory.model import Inventory
+from app.inventory.model import Inventory, NodeConfig
 from app.inventory.parser import InvalidInventory
 from app.inventory.ptp import PtpPlan, PtpRefused, PtpSetup, PtpSurvey
 from app.inventory.ptp import plan as ptp_plan
@@ -82,6 +82,26 @@ class ImportResponse(BaseModel):
     commit: str | None
     hosts: list[str]
     validation: ValidationResult
+
+
+def _node_with(node: NodeConfig, changes: dict[str, Any]) -> NodeConfig:
+    """The machine with these fields changed, each held to its type.
+
+    A copy with an update takes any value for any field, and the file would
+    then receive a `subnet` no run can use.
+    """
+    if changes.get("subnet", 0) is None:
+        # A field left empty is a variable at its default, and the prefix
+        # length has one.
+        changes["subnet"] = NodeConfig.model_fields["subnet"].default
+    try:
+        return NodeConfig.model_validate({**node.model_dump(), **changes})
+    except ValidationError as error:
+        said = "; ".join(
+            f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
+            for problem in error.errors()
+        )
+        raise ApiError("invalid_value", f"{said}.", 422) from error
 
 
 class HostPatch(BaseModel):
@@ -294,7 +314,10 @@ def patch_host(
                 f"{', '.join(unknown)} is not a field of a machine's configuration.",
                 400,
             )
-        candidate.hosts[name] = node.model_copy(update=changes)
+        # A value nobody could read is kept beside the field it belongs to, and
+        # goes once the field is given one.
+        kept = {key: value for key, value in node.extra.items() if key not in changes}
+        candidate.hosts[name] = _node_with(node, {"extra": kept, **changes})
 
         return _save(request, candidate, user.username, if_match)
 

@@ -41,6 +41,9 @@ class Group:
     children: set[str] = field(default_factory=set)
 
 
+Rank = tuple[int, int, str]
+
+
 @lru_cache(maxsize=2)
 def _parsed(document: str) -> dict[str, Any]:
     """One YAML parse per text, because the questions below are many.
@@ -109,22 +112,49 @@ def resolve(document: str | dict[str, Any]) -> dict[str, dict[str, Any]]:
     common configuration once and override it on the one machine that differs.
     """
     table = groups(document)
-    ordering = depths(table)
+    ordering = precedence(table)
     holds = {name: members(table, name) for name in table}
+    own = own_variables(document)
 
     resolved: dict[str, dict[str, Any]] = {}
     for host in sorted(holds[ROOT]):
         containing = sorted(
             (group for group in table.values() if host in holds[group.name]),
-            key=lambda group: (ordering[group.name], group.name),
+            key=lambda group: ordering[group.name],
         )
         variables: dict[str, Any] = {}
         for group in containing:
             variables.update(group.variables)
-        for group in containing:
-            variables.update(group.hosts.get(host, {}))
+        variables.update(own.get(host, {}))
         resolved[host] = variables
     return resolved
+
+
+def own_variables(document: str | dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """What the entries of each host give it, in the order Ansible reads them.
+
+    A host may be written under several groups with variables under each, and
+    then the last entry of the file wins, whatever the depth or the name of the
+    group it sits in: the ranking of groups is for the variables of the groups.
+    The entries are therefore read in the order they are written, a `children`
+    before a `hosts` included.
+    """
+    own: dict[str, dict[str, Any]] = {}
+
+    def read(body: Any) -> None:
+        if not isinstance(body, dict):
+            return
+        for section, value in body.items():
+            if section == "hosts":
+                for host, variables in _hosts(value).items():
+                    own.setdefault(host, {}).update(variables)
+            elif section == "children":
+                for child in _children(value).values():
+                    read(child)
+
+    for body in load(document).values():
+        read(body)
+    return own
 
 
 def members(table: dict[str, Group], name: str) -> set[str]:
@@ -146,6 +176,25 @@ def members(table: dict[str, Group], name: str) -> set[str]:
         hosts.update(table[current].hosts)
         stack.extend(table[current].children)
     return hosts
+
+
+def precedence(table: dict[str, Group]) -> dict[str, Rank]:
+    """What each group is sorted by, the last one winning.
+
+    The depth, then `ansible_group_priority`, then the name, which is the key
+    Ansible sorts by.
+    """
+    ordering = depths(table)
+    return {
+        name: (ordering[name], _priority(group), name) for name, group in table.items()
+    }
+
+
+def _priority(group: Group) -> int:
+    try:
+        return int(group.variables.get("ansible_group_priority", 1))
+    except (TypeError, ValueError):
+        return 1
 
 
 def depths(table: dict[str, Group]) -> dict[str, int]:
@@ -181,6 +230,9 @@ def _mapping(value: Any) -> dict[str, Any]:
 def _hosts(value: Any) -> dict[str, dict[str, Any]]:
     if isinstance(value, dict):
         return {name: _mapping(variables) for name, variables in value.items()}
+    if isinstance(value, str):
+        # `hosts: node1`, which Ansible takes for a mapping of that one name.
+        return {value: {}}
     if isinstance(value, list):
         return {str(name): {} for name in value}
     return {}
@@ -189,6 +241,8 @@ def _hosts(value: Any) -> dict[str, dict[str, Any]]:
 def _children(value: Any) -> dict[str, Any]:
     if isinstance(value, dict):
         return dict(value)
+    if isinstance(value, str):
+        return {value: None}
     if isinstance(value, list):
         return {str(name): None for name in value}
     return {}

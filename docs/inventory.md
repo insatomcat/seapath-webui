@@ -83,6 +83,22 @@ So:
 - `app/inventory/fidelity.py` resolves both versions after every edit and
   refuses the commit unless the difference is exactly what the form asked for.
 
+YAML has several spellings for one value, and people use all of them. The
+editor writes into a list indented under its key or at the key's own column,
+between brackets, on one line or several, and into a value left empty. It keeps
+the comment beside the value and the line ends of the file. Three layouts are
+refused with a message that sends the operator to the text editor: a machine
+written on one line between braces, a variable written twice in the same entry,
+and an anchor another entry refers to.
+
+A value the model cannot hold never hides the rest of the file. `subnet:
+255.255.255.0` stays in the entry as it was written, the pages keep working, and
+the validation names the value and what the variable takes. A template is a
+warning, since Ansible evaluates it and this service does not. The same rule
+covers `force: 'false'` on a guest: between quotes it is text, Ansible reads any
+text as a yes, and a deployment would destroy the guest and create it again. It
+is an error.
+
 Two rules decide where a change lands. A variable already on the host is
 changed where it sits. A variable the host inherits from a group is written on
 the host as an override, because the form edits one machine and rewriting the

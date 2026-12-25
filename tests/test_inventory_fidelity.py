@@ -154,7 +154,10 @@ def test_a_comment_on_the_edited_line_survives_the_edit() -> None:
 
     edited = edit(document, {"node1": {"cluster_next_ip_addr": "192.168.55.9"}})
 
-    assert "192.168.55.9  #node 2 cluster network ip" in edited
+    # With the spaces it had, so the diff shows the address and nothing else.
+    line = next(line for line in document.splitlines() if "#node 2" in line)
+    comment = line[line.index("#node 2") - 1 :]
+    assert f"192.168.55.9{comment}" in edited
     # The line below the edited one is a favourite casualty of line splicing.
     assert 'cluster_previous_ip_addr : "192.168.55.3"' in edited
 

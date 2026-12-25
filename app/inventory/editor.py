@@ -29,7 +29,9 @@ Two rules decide where a change lands:
 from __future__ import annotations
 
 import io
+import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 import yaml as pyyaml
@@ -39,7 +41,7 @@ from ruamel.yaml.error import YAMLError as RuamelYAMLError
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString, LiteralScalarString
 
 from app.inventory.model import GUEST_GROUP
-from app.inventory.resolve import ROOT, groups, resolve
+from app.inventory.resolve import ROOT, groups, load, resolve
 
 
 class UneditableInventory(Exception):
@@ -64,8 +66,7 @@ def edit(document: str, changes: dict[str, dict[str, Any]]) -> str:
     if not changes:
         return document
 
-    yaml = _yaml()
-    loaded = yaml.load(document)
+    loaded = _load(document)
     if loaded is None:
         raise UneditableInventory("The inventory is empty.")
 
@@ -74,13 +75,14 @@ def edit(document: str, changes: dict[str, dict[str, Any]]) -> str:
     splices: list[_Splice] = []
 
     for host, variables in changes.items():
-        mapping = _host_mapping(loaded, host)
-        if mapping is None:
+        entries = _host_entries(loaded, host)
+        if not entries:
             raise UneditableInventory(
                 f"{host} has no entry of its own in this inventory, so there is "
                 "nowhere to write its variables."
             )
         for variable, value in sorted(variables.items()):
+            mapping = _holding(entries, variable)
             splices.append(_change(lines, mapping, host, variable, value, inherited))
 
     return _apply(lines, splices)
@@ -124,8 +126,7 @@ def set_variables(document: str, scope: Scope, variables: dict[str, Any]) -> str
     if not variables:
         return document
 
-    yaml = _yaml()
-    loaded = yaml.load(document)
+    loaded = _load(document)
     if loaded is None:
         raise UneditableInventory("The inventory is empty.")
     if not isinstance(loaded, dict):
@@ -135,9 +136,15 @@ def set_variables(document: str, scope: Scope, variables: dict[str, Any]) -> str
     if scope.is_group:
         splices = _group_variables(lines, loaded, scope.name, variables)
     else:
-        mapping = _host_mapping(loaded, scope.name)
-        if mapping is not None:
-            splices = _splices(lines, mapping, variables)
+        entries = _host_entries(loaded, scope.name)
+        if entries:
+            splices = [
+                splice
+                for variable, value in sorted(variables.items())
+                for splice in _splices(
+                    lines, _holding(entries, variable), {variable: value}
+                )
+            ]
         else:
             splices = _bare_host(lines, loaded, scope.name, variables)
 
@@ -158,8 +165,9 @@ def _bare_host(
         hosts = group.get("hosts")
         if not isinstance(hosts, CommentedMap):
             continue
-        if host not in hosts or hosts[host] is not None:
+        if host not in hosts or hosts[host]:
             continue
+        _require_lines(hosts)
         written = {
             variable: value for variable, value in variables.items() if not _gone(value)
         }
@@ -248,7 +256,7 @@ def _write(lines: list[str], mapping: Any, variable: str, value: Any) -> _Splice
         # Nothing to remove, so nothing to write. The caller's intent is that
         # the variable is absent, and it already is.
         return _delete(lines, mapping, variable) if variable in mapping else None
-    if variable in mapping:
+    if _written_in(mapping, variable):
         return _replace(lines, mapping, variable, value)
     return _insert(lines, mapping, variable, value)
 
@@ -267,14 +275,56 @@ def _apply(lines: list[str], splices: list[_Splice]) -> str:
     appended to. Written as is, the new line lands on the end of that one, and
     `debian13:` followed by a new guest becomes a single line YAML refuses. The
     newline is restored before anything is written after it.
+
+    A file with Windows line ends keeps them, the new lines included: a mix
+    would show every line of the file as changed in the next editor to open it.
     """
+    windows = bool(lines) and lines[0].endswith("\r\n")
     for splice in sorted(splices, key=lambda s: s.start, reverse=True):
         if splice.replacement and splice.start > 0:
             before = lines[splice.start - 1]
             if not before.endswith("\n"):
                 lines[splice.start - 1] = before + "\n"
         lines[splice.start : splice.end] = splice.replacement
-    return "".join(lines)
+    text = "".join(lines)
+    if windows:
+        text = re.sub(r"(?<!\r)\n", "\r\n", text)
+    try:
+        load(text)
+    except pyyaml.YAMLError as error:
+        # A spelling none of the cases above provide for. The write is given up
+        # here, in words, and the file is left as it was.
+        raise UneditableInventory(
+            f"This change cannot be written into the file as it is laid out. {_BY_HAND}"
+        ) from error
+    return text
+
+
+# What every refusal over a spelling ends on.
+_BY_HAND = "Make it in the text editor of the Inventory page."
+
+
+def _load(document: str) -> Any:
+    """The file with the position of everything it holds.
+
+    Stricter than Ansible on one point: a key written twice in one mapping,
+    where Ansible keeps the last one. Which of the two lines a form should write
+    is not for this module to choose.
+    """
+    try:
+        return _yaml().load(document)
+    except NotImplementedError as error:
+        # What ruamel answers to a comment beside a key whose value starts on
+        # the next line, with a blank line after it.
+        raise UneditableInventory(
+            "The forms cannot write into this file: one of its comments sits "
+            f"where they lose track of it. {_BY_HAND}"
+        ) from error
+    except RuamelYAMLError as error:
+        problem = getattr(error, "problem", None) or "it is not valid YAML"
+        raise UneditableInventory(
+            f"The forms cannot write into this file: {problem}. {_BY_HAND}"
+        ) from error
 
 
 def _yaml() -> YAML:
@@ -308,47 +358,45 @@ def _change(
             return _Splice(0, 0, lines[0:0])
         return _delete(lines, mapping, variable)
 
-    if present:
+    if _written_in(mapping, variable):
         return _replace(lines, mapping, variable, value)
     return _insert(lines, mapping, variable, value)
 
 
 def _replace(lines: list[str], mapping: Any, variable: str, value: Any) -> _Splice:
-    line, column = mapping.lc.value(variable)
+    _require_lines(mapping)
     key_line, key_column = mapping.lc.key(variable)
-    if line != key_line:
-        # A value on its own line, meaning a block list or a block scalar. The
-        # whole block goes, and the new value is written in its place.
-        end = _block_end(lines, key_line + 1, key_column)
-        return _Splice(key_line, end, _emit(variable, value, key_column))
+    end = _value_end(lines, key_line, key_column)
+    head, tail = _around(lines, key_line, key_column)
 
+    # A block list or a block scalar goes whole, and the new value is written
+    # in its place, with what the first line said beside the key.
     # A mapping or a list replacing a value written on the key's line, such
     # as `cluster_containers: {}` once its last workload has gone, is written
     # as a block in its place: put after the key, it would not be YAML.
-    if (
-        isinstance(value, list | dict)
-        or _multiline(value)
-        or _is_block(lines, line + 1, key_column)
-    ):
-        end = _block_end(lines, line + 1, key_column)
-        return _Splice(key_line, end, _emit(variable, value, key_column))
+    if isinstance(value, list | dict) or _multiline(value) or end > key_line + 1:
+        first, *rest = _emit(variable, value, key_column)
+        return _Splice(key_line, end, [f"{first.rstrip()}{tail}\n", *rest])
 
-    text = lines[line]
-    head = text[:column]
-    tail = _trailing_comment(text[column:])
-    return _Splice(line, line + 1, [f"{head}{_scalar(value)}{tail}"])
+    return _Splice(key_line, end, [f"{head} {_scalar(value)}{tail}\n"])
 
 
 def _insert(lines: list[str], mapping: Any, variable: str, value: Any) -> _Splice:
+    _require_lines(mapping)
     column = _mapping_column(mapping)
     start = _mapping_end(lines, mapping)
     return _Splice(start, start, _emit(variable, value, column))
 
 
 def _delete(lines: list[str], mapping: Any, variable: str) -> _Splice:
+    _require_lines(mapping)
+    if not _written_in(mapping, variable):
+        raise UneditableInventory(
+            f"{variable} comes from an entry this one repeats with `<<`, so "
+            f"there is no line of its own to remove. {_BY_HAND}"
+        )
     key_line, key_column = mapping.lc.key(variable)
-    end = _block_end(lines, key_line + 1, key_column)
-    return _Splice(key_line, end, [])
+    return _Splice(key_line, _value_end(lines, key_line, key_column), [])
 
 
 def _multiline(value: Any) -> bool:
@@ -398,7 +446,7 @@ def _as_ansible(value: Any) -> Any:
     if isinstance(value, list):
         return [_as_ansible(item) for item in value]
     if isinstance(value, dict):
-        return {key: _as_ansible(item) for key, item in value.items()}
+        return {_as_ansible(key): _as_ansible(item) for key, item in value.items()}
     return value
 
 
@@ -409,28 +457,97 @@ def _reread(text: str) -> Any:
         return None
 
 
-def _trailing_comment(rest: str) -> str:
-    """Everything after the value on its line, so a comment survives the edit.
+def _around(lines: list[str], key_line: int, key_column: int) -> tuple[str, str]:
+    """The key's line up to its colon, and the comment that ends it.
 
-    The `#` has to be found outside quotes: an address is not a comment because
-    somebody wrote a hash inside a string next to it.
+    The comment is returned with the spaces before it, so a file that lines its
+    comments up keeps the ones this write does not touch lined up with it.
     """
-    newline = "\n" if rest.endswith("\n") else ""
-    body = rest.rstrip("\n")
-    quote: str | None = None
-    for index, character in enumerate(body):
-        if quote:
-            if character == quote:
-                quote = None
-        elif character in "\"'":
-            quote = character
-        elif character == "#":
-            return f"  {body[index:]}{newline}"
-    return newline
+    text = lines[key_line].rstrip("\r\n")
+    found = _nodes("".join(lines)).get((key_line, key_column))
+    if found is None:
+        raise UneditableInventory(
+            f"Line {key_line + 1} is written in a way the forms do not read. {_BY_HAND}"
+        )
+    key, value = found
+    colon = text.index(":", key.end_mark.column)
+    after = colon + 1
+    if value.end_mark.line == key_line and value.end_mark.column > after:
+        after = value.end_mark.column
+    # Outside the value a hash starts a comment once a space precedes it.
+    comment = re.search(r"\s+#.*$", text[after:])
+    return text[: colon + 1], comment.group() if comment else ""
 
 
-def _is_block(lines: list[str], start: int, column: int) -> bool:
-    return _block_end(lines, start, column) > start
+def _value_end(lines: list[str], key_line: int, key_column: int) -> int:
+    """The line after the last one a value occupies.
+
+    The indentation says most of it, and says too little for a list whose items
+    sit at the column of their key, which is how many people write one, and for
+    a bracket closed there. The parser knows where those end.
+    """
+    end = _block_end(lines, key_line + 1, key_column)
+    found = _nodes("".join(lines)).get((key_line, key_column))
+    if found:
+        end = max(end, _last_line(found[1]) + 1)
+    while end > key_line + 1 and not lines[end - 1].strip():
+        end -= 1
+    return end
+
+
+@lru_cache(maxsize=2)
+def _nodes(document: str) -> dict[tuple[int, int], tuple[Any, Any]]:
+    """Every key and value of the file, by the position of the key."""
+    found: dict[tuple[int, int], tuple[Any, Any]] = {}
+    seen: set[int] = set()
+    stack = [pyyaml.compose(document, Loader=pyyaml.SafeLoader)]
+    while stack:
+        node = stack.pop()
+        if node is None or id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, pyyaml.MappingNode):
+            for key, value in node.value:
+                found[(key.start_mark.line, key.start_mark.column)] = (key, value)
+                stack.append(value)
+        elif isinstance(node, pyyaml.SequenceNode):
+            stack.extend(node.value)
+    return found
+
+
+def _last_line(node: Any) -> int:
+    """The last line a value is written on.
+
+    A block list ends where the next thing starts, comments in between
+    included, so its end is read from its last item. A text introduced by `|`
+    or `>` ends at the start of the line that follows it.
+    """
+    if isinstance(node, pyyaml.ScalarNode):
+        after = node.style in ("|", ">") and node.end_mark.column == 0
+        return node.end_mark.line - (1 if after else 0)
+    if node.flow_style or not node.value:
+        return node.end_mark.line
+    if isinstance(node, pyyaml.MappingNode):
+        return max(_last_line(value) for _, value in node.value)
+    return max(_last_line(item) for item in node.value)
+
+
+def _written_in(mapping: Any, variable: str) -> bool:
+    """Whether the mapping has a line for this variable.
+
+    One received through `<<: *common` is in the mapping and on no line of it.
+    A line of its own wins over it, so writing it is an insertion.
+    """
+    return variable in (mapping.lc.data or {})
+
+
+def _require_lines(mapping: Any) -> None:
+    """Refuse an entry written between braces, which has no line per variable."""
+    if mapping and mapping.fa.flow_style():
+        raise UneditableInventory(
+            f"The entry on line {mapping.lc.line + 1} is written between braces, "
+            f"and the forms write one variable per line. {_BY_HAND}"
+        )
 
 
 def _block_end(lines: list[str], start: int, column: int) -> int:
@@ -450,7 +567,7 @@ def _block_end(lines: list[str], start: int, column: int) -> int:
 
 
 def _mapping_column(mapping: Any) -> int:
-    keys = list(mapping)
+    keys = list(mapping.lc.data or {})
     if keys:
         return mapping.lc.key(keys[0])[1]
     return mapping.lc.col
@@ -458,24 +575,51 @@ def _mapping_column(mapping: Any) -> int:
 
 def _mapping_end(lines: list[str], mapping: Any) -> int:
     """Where to append a new key, which is after everything the mapping holds."""
-    keys = list(mapping)
+    _require_lines(mapping)
+    keys = list(mapping.lc.data or {})
     if not keys:
         return mapping.lc.line + 1
     first_line, column = mapping.lc.key(keys[0])
-    end = _block_end(lines, first_line + 1, column - 1)
+    # The indentation alone would stop at a comment written at the margin, with
+    # half of the mapping under it.
+    end = max(
+        _block_end(lines, first_line + 1, column - 1),
+        *(_value_end(lines, *mapping.lc.key(key)) for key in keys),
+    )
     # Blank lines at the end of a block belong to whatever follows it.
     while end > first_line + 1 and not lines[end - 1].strip():
         end -= 1
     return end
 
 
-def _host_mapping(loaded: Any, host: str) -> Any:
-    """The mapping holding this host's own variables, wherever it is declared."""
-    for group in _group_bodies(loaded):
-        hosts = group.get("hosts")
-        if isinstance(hosts, dict) and host in hosts and isinstance(hosts[host], dict):
-            return hosts[host]
-    return None
+def _host_entries(loaded: Any, host: str) -> list[Any]:
+    """The mappings holding this host's own variables, in the file's order.
+
+    Usually one. A host may carry variables under several groups, and the last
+    entry of the file is the one Ansible keeps: see `resolve.own_variables`.
+    """
+    found: list[Any] = []
+
+    def read(body: Any) -> None:
+        for section, value in body.items() if isinstance(body, dict) else ():
+            if not isinstance(value, dict):
+                continue
+            if section == "hosts" and isinstance(value.get(host), dict):
+                if value[host]:
+                    found.append(value[host])
+            elif section == "children":
+                for child in value.values():
+                    read(child)
+
+    for body in loaded.values() if isinstance(loaded, dict) else ():
+        read(body)
+    return found
+
+
+def _holding(entries: list[Any], variable: str) -> Any:
+    """The entry a variable of this host is written in, or is to be written in."""
+    holders = [entry for entry in entries if variable in entry]
+    return (holders or entries)[-1]
 
 
 def _group_bodies(loaded: Any) -> list[Any]:
@@ -545,8 +689,7 @@ def add_guest(
     the same guest needs. The old entry goes whole, comments included, since
     the form describes the guest completely.
     """
-    yaml = _yaml()
-    loaded = yaml.load(document)
+    loaded = _load(document)
     if loaded is None:
         raise UneditableInventory("The inventory is empty.")
     if not isinstance(loaded, dict):
@@ -587,7 +730,7 @@ def remove_guest(document: str, name: str) -> str:
     Bounded to guests like `add_guest`: a machine leaves the cluster through
     `cluster_remove_machine`, and a name found anywhere but `VMs` is refused.
     """
-    loaded = _yaml().load(document)
+    loaded = _load(document)
     if not isinstance(loaded, dict):
         raise UneditableInventory("The inventory is not a mapping of groups.")
     declared = _declared_guest(loaded, name)
@@ -595,10 +738,9 @@ def remove_guest(document: str, name: str) -> str:
         raise UneditableInventory(f"{name} is not a guest this inventory declares.")
     _, hosts = declared
     lines = document.splitlines(keepends=True)
+    _require_lines(hosts)
     key_line, column = hosts.lc.key(name)
-    end = _block_end(lines, key_line + 1, column)
-    del lines[key_line:end]
-    return "".join(lines)
+    return _apply(lines, [_Splice(key_line, _value_end(lines, key_line, column), [])])
 
 
 def guest_entry(document: str, name: str) -> dict[str, Any] | None:
@@ -607,7 +749,7 @@ def guest_entry(document: str, name: str) -> dict[str, Any] | None:
     None when the file declares no guest of that name. Group variables are left
     out, because a replacement writes the entry and never the group.
     """
-    loaded = _yaml().load(document)
+    loaded = _load(document)
     if not isinstance(loaded, dict):
         return None
     declared = _declared_guest(loaded, name)
@@ -629,8 +771,8 @@ def guest_entries(document: str) -> dict[str, dict[str, Any]]:
     to offer, and the page reading it still lists its guests.
     """
     try:
-        loaded = _yaml().load(document) if document.strip() else None
-    except RuamelYAMLError:
+        loaded = _load(document) if document.strip() else None
+    except UneditableInventory:
         return {}
     if not isinstance(loaded, dict):
         return {}
@@ -689,10 +831,11 @@ def _replace_guest(
             "inventory itself, where the move shows in the diff."
         )
     lines = document.splitlines(keepends=True)
+    _require_lines(hosts)
     key_line, column = hosts.lc.key(name)
-    end = _block_end(lines, key_line + 1, column)
-    lines[key_line:end] = _guest_lines(name, variables, column)
-    return "".join(lines)
+    end = _value_end(lines, key_line, column)
+    written = _guest_lines(name, variables, column)
+    return _apply(lines, [_Splice(key_line, end, written)])
 
 
 def _guest_into(

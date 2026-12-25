@@ -155,6 +155,8 @@ file, which is what an automation client has. A save through them against an
 adopted inventory edits it in place, one line per changed variable; a change
 that cannot be expressed, and any write that would change more than was asked
 for, is refused with `409 refused_write` whose detail names what it protected.
+A value of the wrong type, `subnet: abc` for instance, is refused with
+`422 invalid_value` naming the field, and nothing is written.
 See [inventory.md](inventory.md#editing-one-without-rewriting-it). The page
 writes whole files through `PUT /inventory/raw`, where the same file the
 operator typed is what gets committed.

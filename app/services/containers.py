@@ -52,7 +52,7 @@ from app.inventory.editor import Scope
 from app.inventory.model import Mode
 from app.inventory.references import Reference, Where
 from app.inventory.repository import Commit
-from app.inventory.resolve import ROOT, depths, groups, resolve
+from app.inventory.resolve import ROOT, groups, own_variables, precedence, resolve
 from app.inventory.service import InventoryService, one_write
 from app.runs.catalogue import CATALOGUE, ONLY_VARIABLE
 from app.runs.models import RunRecord, RunState
@@ -1535,14 +1535,10 @@ def _unit_of(agent: str) -> str:
 
 def _at(document: str, scope: Scope, variable: str) -> Any:
     """The value a scope holds for a variable, or None when it holds none."""
-    table = groups(document)
     if scope.is_group:
-        group = table.get(scope.name)
+        group = groups(document).get(scope.name)
         return group.variables.get(variable) if group else None
-    for group in table.values():
-        if scope.name in group.hosts and variable in group.hosts[scope.name]:
-            return group.hosts[scope.name][variable]
-    return None
+    return own_variables(document).get(scope.name, {}).get(variable)
 
 
 def _source_of(table: dict[str, Any], host: str, variable: str) -> Scope | None:
@@ -1569,8 +1565,8 @@ def _source_of(table: dict[str, Any], host: str, variable: str) -> Scope | None:
     # The deepest group, then the last alphabetically, which is the order
     # `resolve` applies them in and therefore the one whose value the host
     # actually receives.
-    order = depths(table)
-    return Scope("group", sorted(holders, key=lambda name: (order[name], name))[-1])
+    order = precedence(table)
+    return Scope("group", sorted(holders, key=lambda name: order[name])[-1])
 
 
 def _affected(table: dict[str, Any], scope: Scope) -> set[str]:
