@@ -19,6 +19,11 @@ Dates are the date of the release commit. The milestones these versions belong
 to are described in [README.md](README.md), and what remains to be checked on
 real hardware is in [docs/validation.md](docs/validation.md).
 
+## 0.3.259 - 2026-12-25
+
+- docs: a link stays inside the repository or names a site
+- feat: a run waits for the one going on another machine
+
 ## 0.3.258 - 2026-12-25
 
 - test: a test waits for its own run before reading what it was given
