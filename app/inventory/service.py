@@ -10,8 +10,10 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import AsyncIterable, Callable, Iterable
+from contextlib import AbstractContextManager
+from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -44,6 +46,38 @@ from app.inventory.vocabulary import vocabulary as variables
 from app.runs import catalogue
 
 logger = logging.getLogger(__name__)
+
+_Parameters = ParamSpec("_Parameters")
+_Answer = TypeVar("_Answer")
+
+
+def one_write(
+    holder: str = "_inventory",
+) -> Callable[[Callable[_Parameters, _Answer]], Callable[_Parameters, _Answer]]:
+    """Make a method one writer's turn, from its first reading to its commit.
+
+    For a method that computes what it writes from what the inventory holds:
+    a list with one entry more, a mapping with one key less. Two of them at
+    once would each start from the same list, and the second commit would take
+    out what the first had added. `If-Match` refuses that to a page, and
+    nothing refuses it to a run's listener or to a script that sends none.
+
+    `holder` names the attribute that has the inventory. What waits on a
+    machine stays out of such a method, since every other write waits for it.
+    """
+
+    def decorate(
+        method: Callable[_Parameters, _Answer],
+    ) -> Callable[_Parameters, _Answer]:
+        @wraps(method)
+        def held(*args: _Parameters.args, **kwargs: _Parameters.kwargs) -> _Answer:
+            with getattr(args[0], holder).writing():
+                return method(*args, **kwargs)
+
+        return held
+
+    return decorate
+
 
 # Which form a variable belongs to, used to generate a commit message an
 # operator can recognise a week later.
@@ -134,6 +168,10 @@ class InventoryService:
         self._collections_path = collections_path
         self._max_file_bytes = max_file_bytes
 
+    def writing(self) -> AbstractContextManager[None]:
+        """One writer's turn. See `InventoryRepository.writing`."""
+        return self._repository.writing()
+
     # The folder, and the two stores under it
 
     @property
@@ -161,7 +199,13 @@ class InventoryService:
         `.git` rather than by running git. What is done on every call is the scan
         for the files the inventory names, which is the one answer that changes
         without the text changing.
+
+        The commit is read first. One that lands between the two readings then
+        pairs a newer text with an older commit, which a save sent back under
+        that commit is refused for. The other way round it would be accepted,
+        over a change its author never saw.
         """
+        commit = self._repository.head()
         document = self._repository.read()
         if not document.strip():
             return InventoryState(seeded=False)
@@ -172,14 +216,14 @@ class InventoryService:
             # fail: the operator needs to see what is wrong in order to fix it.
             return InventoryState(
                 seeded=True,
-                commit=self._repository.head(),
+                commit=commit,
                 parse_error=str(error),
             )
         validation = validate(inventory)
         validation.findings.extend(self._missing_files())
         return InventoryState(
             inventory=inventory,
-            commit=self._repository.head(),
+            commit=commit,
             validation=validation,
             seeded=True,
             adopted=not _is_ours(document),
@@ -304,11 +348,18 @@ class InventoryService:
         return result
 
     def replace_document(
-        self, document: str, author: str, message: str | None = None
+        self,
+        document: str,
+        author: str,
+        message: str | None = None,
+        expected_head: str | None = None,
     ) -> tuple[Commit | None, Inventory]:
         """Replace the whole file, the one write that legitimately rewrites all
         of it: the operator is replacing the desired state rather than editing
         one variable of it.
+
+        `expected_head` is compared when the commit is made, since checking a
+        file takes Ansible about a second and another save fits in it.
         """
         result = self.check_document(document)
         if not result.valid:
@@ -322,7 +373,10 @@ class InventoryService:
                 count = len(inventory.guests)
                 message += f" and {count} guest{'s' if count > 1 else ''}"
         commit = self._repository.commit(
-            content=document, message=message, author=author
+            content=document,
+            message=message,
+            author=author,
+            expected_head=expected_head,
         )
         return commit, inventory
 
@@ -394,6 +448,7 @@ class InventoryService:
     def file_path(self, path: str) -> Path:
         return self._repository.file_path(path)
 
+    @one_write("_repository")
     def save_file(self, path: str, content: bytes, author: str) -> Commit | None:
         """Commit one companion file. Returns None when it did not change."""
         self._refuse_the_inventory(path)
@@ -497,6 +552,7 @@ class InventoryService:
     def validate(self, candidate: Inventory) -> ValidationResult:
         return validate(candidate)
 
+    @one_write("_repository")
     def save(
         self,
         candidate: Inventory,
@@ -519,6 +575,7 @@ class InventoryService:
         )
         return commit, result
 
+    @one_write("_repository")
     def declare_guest(
         self,
         name: str,
@@ -593,6 +650,7 @@ class InventoryService:
         logger.info("%s the guest %s", "Redeclared" if replaced else "Declared", name)
         return commit, result
 
+    @one_write("_repository")
     def undeclare_guest(
         self, name: str, author: str, expected_head: str | None = None
     ) -> tuple[Commit, ValidationResult]:
@@ -630,6 +688,7 @@ class InventoryService:
         logger.info("Deleted the declaration of the guest %s", name)
         return commit, result
 
+    @one_write("_repository")
     def declare_container(
         self,
         name: str,
@@ -703,6 +762,7 @@ class InventoryService:
         logger.info("Declared the container %s", name)
         return commit, result
 
+    @one_write("_repository")
     def write_variables(
         self,
         writes: list[tuple[Scope, dict[str, Any]]],

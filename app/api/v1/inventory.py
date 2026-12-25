@@ -10,6 +10,7 @@ apply makes it real.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import yaml
@@ -254,34 +255,37 @@ def patch_host(
     user: User = admin,
 ) -> CommitResponse:
     """Change one machine's variables. The common path for the forms."""
-    service = _service(request)
-    state = service.state()
-    if state.inventory is None:
-        raise ApiError(
-            "no_inventory",
-            "There is no inventory yet on this node.",
-            409,
-        )
-    if name not in state.inventory.hosts:
-        raise ApiError("unknown_host", f"{name} is not in the inventory.", 404)
-
     changes = dict(payload.changes)
     if payload.grub_password_plain:
         # Hashed here and never stored, logged or echoed back.
         changes["grub_password"] = hash_password(payload.grub_password_plain)
 
-    candidate = state.inventory.model_copy(deep=True)
-    node = candidate.hosts[name]
-    unknown = sorted(set(changes) - set(type(node).model_fields))
-    if unknown:
-        raise ApiError(
-            "unknown_field",
-            f"{', '.join(unknown)} is not a field of a machine's configuration.",
-            400,
-        )
-    candidate.hosts[name] = node.model_copy(update=changes)
+    service = _service(request)
+    # The candidate is the whole inventory with this machine changed, so the
+    # reading it starts from has to be the one it replaces.
+    with service.writing():
+        state = service.state()
+        if state.inventory is None:
+            raise ApiError(
+                "no_inventory",
+                "There is no inventory yet on this node.",
+                409,
+            )
+        if name not in state.inventory.hosts:
+            raise ApiError("unknown_host", f"{name} is not in the inventory.", 404)
 
-    return _save(request, candidate, user.username, if_match)
+        candidate = state.inventory.model_copy(deep=True)
+        node = candidate.hosts[name]
+        unknown = sorted(set(changes) - set(type(node).model_fields))
+        if unknown:
+            raise ApiError(
+                "unknown_field",
+                f"{', '.join(unknown)} is not a field of a machine's configuration.",
+                400,
+            )
+        candidate.hosts[name] = node.model_copy(update=changes)
+
+        return _save(request, candidate, user.username, if_match)
 
 
 @router.post("/import")
@@ -366,16 +370,24 @@ def replace_raw(
     itself, with the same validation and the same audit trail.
     """
     service = _service(request)
+    stale = ApiError(
+        "stale_write",
+        "The inventory changed since you opened it. Reload before saving.",
+        409,
+    )
+    # Asked before the file is checked, which takes Ansible a second, and asked
+    # again by the commit, where another save may have come first.
     if if_match is not None and service.state().commit != if_match:
-        raise ApiError(
-            "stale_write",
-            "The inventory changed since you opened it. Reload before saving.",
-            409,
-        )
+        raise stale
     try:
         commit, _ = service.replace_document(
-            payload.document, user.username, message="inventory: edit the file directly"
+            payload.document,
+            user.username,
+            message="inventory: edit the file directly",
+            expected_head=if_match,
         )
+    except StaleWrite as error:
+        raise stale from error
     except InvalidInventory as error:
         raise ApiError("invalid_inventory", str(error), 400) from error
     except ImportRefused as error:
@@ -440,18 +452,21 @@ def ptp_setup(
     One commit, applied by nobody. timemaster and the network roles converge
     it at the next run from the Deployment page.
     """
-    planned = _ptp_plan(request, setup)
-    try:
-        commit = _service(request).write_variables(
-            planned.writes,
-            planned.intended,
-            planned.message,
-            user.username,
-            removals=planned.removals,
-            expected_head=if_match,
-        )
-    except (RefusedWrite, ImportRefused, StaleWrite) as error:
-        raise _ptp_refusal(error) from error
+    service = _service(request)
+    # The plan adds its entries to the network dictionaries it reads.
+    with service.writing():
+        planned = _ptp_plan(request, setup)
+        try:
+            commit = service.write_variables(
+                planned.writes,
+                planned.intended,
+                planned.message,
+                user.username,
+                removals=planned.removals,
+                expected_head=if_match,
+            )
+        except (RefusedWrite, ImportRefused, StaleWrite) as error:
+            raise _ptp_refusal(error) from error
     return _commit_response(commit, ValidationResult())
 
 
@@ -624,7 +639,11 @@ async def write_file(
     service = _service(request)
     content = await _body_within(request, service.max_file_bytes)
     try:
-        commit = service.save_file(path, content, user.username)
+        # In a thread: this waits for the writer before it, and the consoles
+        # and the event streams are served by the loop this runs on.
+        commit = await asyncio.to_thread(
+            service.save_file, path, content, user.username
+        )
     except UnsafePath as error:
         raise _unsafe(error) from error
     except RefusedFile as error:
@@ -643,14 +662,19 @@ async def write_file(
 def remove_file(request: Request, path: str, user: User = admin) -> FileResponseModel:
     service = _service(request)
     try:
+        held = service.file_path(path).exists()
         commit = service.remove_file(path, user.username)
     except UnsafePath as error:
         raise _unsafe(error) from error
     except RefusedFile as error:
         raise ApiError("refused_file", str(error), 409) from error
-    if commit is None:
+    if commit is None and not held:
         raise ApiError("unknown_file", f"{path} is not in the inventory folder.", 404)
-    return FileResponseModel(commit=commit.hash, message=commit.message)
+    # A file that was in no commit is gone without one.
+    return FileResponseModel(
+        commit=commit.hash if commit else None,
+        message=commit.message if commit else None,
+    )
 
 
 @router.get("/artefacts/{path:path}")

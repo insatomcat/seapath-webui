@@ -53,7 +53,7 @@ from app.inventory.model import Mode
 from app.inventory.references import Reference, Where
 from app.inventory.repository import Commit
 from app.inventory.resolve import ROOT, depths, groups, resolve
-from app.inventory.service import InventoryService
+from app.inventory.service import InventoryService, one_write
 from app.runs.catalogue import CATALOGUE, ONLY_VARIABLE
 from app.runs.models import RunRecord, RunState
 from app.services.cluster import ClusterService
@@ -619,6 +619,7 @@ class ContainerService:
                 option.reason = refusal
         return options
 
+    @one_write()
     def declare(
         self,
         name: str,
@@ -708,6 +709,7 @@ class ContainerService:
         intended = {host: dict(variables) for host in affected}
         return [(scope, variables)], intended
 
+    @one_write()
     def write_workload(
         self,
         name: str,
@@ -773,6 +775,7 @@ class ContainerService:
         found = current.get(name) if isinstance(current, dict) else None
         return found if isinstance(found, dict) else None
 
+    @one_write()
     def remove(
         self,
         name: str,
@@ -831,6 +834,7 @@ class ContainerService:
             ),
         )
 
+    @one_write()
     def grow(
         self,
         name: str,
@@ -919,6 +923,7 @@ class ContainerService:
                 found.add(guest)
         return sorted(found)
 
+    @one_write()
     def forget_removed(self, record: RunRecord) -> Commit | None:
         """Take out of the inventory the workloads a run has removed.
 
@@ -1017,6 +1022,7 @@ class ContainerService:
         )
         return commit
 
+    @one_write()
     def declare_restored(
         self,
         name: str,

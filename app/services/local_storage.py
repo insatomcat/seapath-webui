@@ -49,7 +49,7 @@ from app.hosts.remote import RemoteRefused, RemoteRequest, RemoteRunner
 from app.inventory.editor import Scope
 from app.inventory.repository import Commit
 from app.inventory.resolve import resolve
-from app.inventory.service import ImportRefused, InventoryService
+from app.inventory.service import ImportRefused, InventoryService, one_write
 from app.runs.backup import GENERATOR
 from app.runs.catalogue import (
     COLLECTION,
@@ -333,6 +333,7 @@ class LocalStorageService:
             volume_entry(host, volume), author, volume_play(host, volume)
         )
 
+    @one_write()
     def forget(
         self,
         host: str,

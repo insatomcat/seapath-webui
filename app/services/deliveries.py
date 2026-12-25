@@ -50,7 +50,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 from app.inventory import delivery, quadlets, references
-from app.inventory.service import InventoryService, RefusedFile
+from app.inventory.service import InventoryService, RefusedFile, one_write
 from app.services.containers import WORKLOAD_PLAYBOOK, ContainerService
 
 logger = logging.getLogger(__name__)
@@ -472,6 +472,7 @@ class DeliveryService:
         current = self._containers.workload(name) or {}
         return WorkloadValues(name=name, values=_fields(described, current))
 
+    @one_write()
     def set_values(
         self,
         name: str,

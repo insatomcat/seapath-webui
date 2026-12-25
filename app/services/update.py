@@ -43,7 +43,7 @@ from app import __version__
 from app.inventory.editor import Scope
 from app.inventory.model import WEBUI_IMAGE_VARIABLE
 from app.inventory.resolve import Group, groups, members
-from app.inventory.service import ImportRefused, InventoryService
+from app.inventory.service import ImportRefused, InventoryService, one_write
 from app.services.registry import (
     TAG,
     RegistryUnreachable,
@@ -239,6 +239,7 @@ class UpdateService:
             machines=list(machines),
         )
 
+    @one_write()
     def pin(
         self, version: str, author: str, expected_head: str | None = None
     ) -> Pinned:

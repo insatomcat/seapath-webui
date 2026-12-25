@@ -44,7 +44,7 @@ from app.hosts.remote import RemoteRefused, RemoteRequest, RemoteRunner
 from app.inventory.editor import Scope
 from app.inventory.repository import Commit
 from app.inventory.resolve import groups, members, resolve
-from app.inventory.service import ImportRefused, InventoryService
+from app.inventory.service import ImportRefused, InventoryService, one_write
 from app.runs.backup import BackupTarget
 from app.runs.service import RunPaths
 from app.services.backup import GROUP, BackupService, InvalidBackupSetting
@@ -214,6 +214,7 @@ class BackupTrustService:
 
     # Writing
 
+    @one_write()
     def prepare(
         self, host_keys: list[str], author: str, expected_head: str | None = None
     ) -> Commit | None:

@@ -25,8 +25,14 @@ from __future__ import annotations
 import io
 import logging
 import os
+import shutil
 import subprocess
 import tarfile
+import tempfile
+import threading
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -152,6 +158,22 @@ class Commit:
 class InventoryRepository:
     def __init__(self, path: Path) -> None:
         self._path = Path(path)
+        self._writer = threading.RLock()
+
+    @contextmanager
+    def writing(self) -> Iterator[None]:
+        """The one writer's turn, which every write here takes.
+
+        Git has a single index, so two writes at once either fail on its lock
+        or commit each other's files under one author. The API answers its
+        requests in several threads and a run's listeners commit from the run's
+        own, so nothing else makes them take turns.
+
+        A caller that computes a change from what it reads holds this from the
+        reading to the commit. Taking it again inside is allowed.
+        """
+        with self._writer:
+            yield
 
     @property
     def path(self) -> Path:
@@ -279,6 +301,9 @@ class InventoryRepository:
         itself, which is the authority: a repository this cannot read is a
         repository that still answers, one fork slower.
         """
+        if not self._path.is_dir():
+            # Before the first boot has made the folder.
+            return None
         direct = self._head_from_files()
         if direct is not None:
             return direct
@@ -397,12 +422,13 @@ class InventoryRepository:
         """What committing this content would change, without writing it.
 
         The preview an operator sees before an apply. Produced with
-        `git diff --no-index` against a temporary file, so the working tree is
-        never touched by a question.
+        `git diff --no-index` against a file of its own outside this folder,
+        so a question never touches what a run copies, nor another question
+        asked at the same time.
         """
-        temporary = self._path / f".{INVENTORY_FILENAME}.candidate"
-        temporary.write_text(candidate)
-        try:
+        with tempfile.TemporaryDirectory() as directory:
+            proposed = Path(directory) / INVENTORY_FILENAME
+            proposed.write_text(candidate)
             # --no-index exits 1 when the files differ, which is not an error.
             result = self._run(
                 [
@@ -411,13 +437,12 @@ class InventoryRepository:
                     "--no-index",
                     "--",
                     INVENTORY_FILENAME if self.inventory_file.exists() else "/dev/null",
-                    temporary.name,
+                    str(proposed),
                 ],
                 allowed_returncodes=(0, 1),
             )
-            return result.replace(temporary.name, INVENTORY_FILENAME)
-        finally:
-            temporary.unlink(missing_ok=True)
+        # Git names a file by its whole path behind `a` or `b`.
+        return result.replace(str(proposed), f"/{INVENTORY_FILENAME}")
 
     # The files beside the inventory
 
@@ -441,26 +466,17 @@ class InventoryRepository:
     ) -> Commit | None:
         """Write one file and commit it. Returns None when nothing changed."""
         target = self.file_path(path)
-        self.initialise()
-        if target.exists() and target.read_bytes() == content:
-            return None
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content)
-        return self._commit_path(target, message, author)
+        with self.writing():
+            self.initialise()
+            return self._commit_files({target: content}, message, author)
 
     def delete_file(self, path: str, message: str, author: str) -> Commit | None:
+        """Delete one file and commit it. Returns None when git never held it."""
         target = self.file_path(path)
-        if not target.exists():
-            return None
-        target.unlink()
-        commit = self._commit_path(target, message, author)
-        # An empty directory is not a thing git records, so leaving one behind
-        # would make the folder on disk and the folder in a fresh clone differ.
-        parent = target.parent
-        while parent != self._path and parent.is_dir() and not any(parent.iterdir()):
-            parent.rmdir()
-            parent = parent.parent
-        return commit
+        with self.writing():
+            if not target.exists():
+                return None
+            return self._commit_files({target: None}, message, author)
 
     # Writing
 
@@ -484,65 +500,136 @@ class InventoryRepository:
         container delivery is its entry and its quadlets, and a commit holding
         one without the other would be a state no run can use.
         """
-        self.initialise()
-        current = self.head()
-        if expected_head is not None and current != expected_head:
-            raise StaleWrite(
-                f"The inventory changed since you read it. It is now at "
-                f"{current or 'no commit'}, you sent {expected_head}."
+        with self.writing():
+            self.initialise()
+            current = self.head()
+            if expected_head is not None and current != expected_head:
+                raise StaleWrite(
+                    f"The inventory changed since you read it. It is now at "
+                    f"{current or 'no commit'}, you sent {expected_head}."
+                )
+            changes: dict[Path, bytes | None] = {
+                self.file_path(path): held for path, held in (files or {}).items()
+            }
+            changes.update({self.file_path(path): None for path in (removed or [])})
+            changes[self.inventory_file] = content.encode()
+            return self._commit_files(changes, message, author)
+
+    def _commit_files(
+        self, changes: dict[Path, bytes | None], message: str, author: str
+    ) -> Commit | None:
+        """Write these files and commit them, or leave the folder as it was.
+
+        None as a content deletes the file. The commit names its files, so one
+        somebody staged and never committed stays out of it: the author of a
+        commit answers for everything in it.
+        """
+        before = {
+            target: target.read_bytes() if target.is_file() else None
+            for target in changes
+        }
+        paths = [target.relative_to(self._path).as_posix() for target in changes]
+        try:
+            for target, content in changes.items():
+                if content is None:
+                    target.unlink(missing_ok=True)
+                    self._drop_empty_directories(target.parent)
+                elif content != before[target]:
+                    self._replace(target, content)
+            # Git refuses to stage the deletion of a file it never held, which
+            # is what one put here by hand is.
+            held = [
+                path
+                for path, target in zip(paths, changes, strict=True)
+                if target.exists() or self._git("ls-files", "--", path)
+            ]
+            if not held:
+                return None
+            self._git("add", "--all", "--", *held)
+            # Staged against HEAD rather than compared on disk, so that files
+            # written with the content they already had count as no change, and
+            # one that is on disk and in no commit counts as one. A file moved
+            # is two names here, and both have to reach the commit.
+            changed = self._git(
+                "diff", "--cached", "--name-only", "--no-renames", "-z", "--", *held
             )
-
-        targets = {path: self.file_path(path) for path in (files or {})}
-        gone = [self.file_path(path) for path in (removed or [])]
-        for path, target in targets.items():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes((files or {})[path])
-        for target in gone:
-            if target.exists():
-                target.unlink()
-        for target in [*targets.values(), *gone]:
-            self._git("add", "--all", "--", target.relative_to(self._path).as_posix())
-
-        self.inventory_file.write_text(content)
-        self._git("add", INVENTORY_FILENAME)
-        # Staged against HEAD rather than compared on disk, so that files
-        # written with the content they already had count as no change.
-        if not self._git("diff", "--cached", "--name-only").strip():
-            return None
-        # The authenticated operator is the author, the service is the
-        # committer. `git log` then answers "who changed the desired state"
-        # without anyone having to trust a separate audit log.
-        self._git(
-            "commit",
-            "--message",
-            message,
-            "--author",
-            f"{author} <{author}@{_COMMITTER_NAME}>",
-        )
-        commit = self.history(limit=1)[0]
-        logger.info("Inventory commit %s by %s: %s", commit.hash[:12], author, message)
-        return commit
-
-    def _commit_path(self, target: Path, message: str, author: str) -> Commit | None:
-        relative = target.relative_to(self._path).as_posix()
-        self._git("add", "--all", "--", relative)
-        # `git add` on a file whose content is already what HEAD holds stages
-        # nothing, and committing then would be an empty commit in the audit
-        # trail.
-        if not self._git("diff", "--cached", "--name-only").strip():
-            return None
-        self._git(
-            "commit",
-            "--message",
-            message,
-            "--author",
-            f"{author} <{author}@{_COMMITTER_NAME}>",
-        )
+            if not changed:
+                return None
+            # The authenticated operator is the author, the service is the
+            # committer. `git log` then answers "who changed the desired state"
+            # without anyone having to trust a separate audit log.
+            self._git(
+                "commit",
+                "--message",
+                message,
+                "--author",
+                f"{author} <{author}@{_COMMITTER_NAME}>",
+                "--",
+                *changed.rstrip("\0").split("\0"),
+            )
+        except Exception:
+            self._put_back(before, paths)
+            raise
         commit = self.history(limit=1)[0]
         logger.info(
             "Inventory commit %s by %s: %s", commit.hash[:12], author, commit.message
         )
         return commit
+
+    def _replace(self, target: Path, content: bytes) -> None:
+        """Put a file in place whole, so no reader ever finds half of one.
+
+        Written inside `.git`, which is on the same file system and which
+        neither a run nor the folder's listing looks into.
+        """
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self._path / ".git" / f"{_COMMITTER_NAME}-{uuid.uuid4().hex}"
+        try:
+            with temporary.open("wb") as handle:
+                handle.write(content)
+                handle.flush()
+                # A node that loses its power keeps the old file or the new
+                # one, and a rename can reach the disk before the bytes do.
+                os.fsync(handle.fileno())
+            if target.exists():
+                shutil.copymode(target, temporary)
+            os.replace(temporary, target)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+
+    def _put_back(self, before: dict[Path, bytes | None], paths: list[str]) -> None:
+        """Undo a write that reached no commit, in the files and in the index.
+
+        What the folder holds is what the next run plays, so a refused write
+        left in it would be applied with no commit saying who asked for it.
+        Never raises: the caller is about to say what went wrong first.
+        """
+        try:
+            for target, content in before.items():
+                if content is None:
+                    if target.is_file():
+                        target.unlink()
+                    self._drop_empty_directories(target.parent)
+                elif not target.is_file() or target.read_bytes() != content:
+                    self._replace(target, content)
+            self._git("reset", "--quiet", "--", *paths)
+        except (OSError, RepositoryError):
+            logger.exception("Could not put %s back as it was", ", ".join(paths))
+
+    def _drop_empty_directories(self, directory: Path) -> None:
+        """Delete a directory a file left empty, and those above it.
+
+        Git records no empty directory, so leaving one behind would make the
+        folder on disk and the folder in a fresh clone differ.
+        """
+        while (
+            directory != self._path
+            and directory.is_dir()
+            and not any(directory.iterdir())
+        ):
+            directory.rmdir()
+            directory = directory.parent
 
     def record(self, message: str, author: str) -> Commit:
         """Write an event that changed no file into the audit trail.
@@ -554,32 +641,51 @@ class InventoryRepository:
         service already answers "who changed what, and when", so it is where an
         operator will look for it.
         """
-        self.initialise()
-        self._git(
-            "commit",
-            "--allow-empty",
-            "--message",
-            message,
-            "--author",
-            f"{author} <{author}@{_COMMITTER_NAME}>",
-        )
-        commit = self.history(limit=1)[0]
+        with self.writing():
+            self.initialise()
+            self._git(
+                "commit",
+                "--allow-empty",
+                # Of no file: something left staged has no part in the event.
+                "--only",
+                "--message",
+                message,
+                "--author",
+                f"{author} <{author}@{_COMMITTER_NAME}>",
+            )
+            commit = self.history(limit=1)[0]
         logger.info("Inventory event %s by %s: %s", commit.hash[:12], author, message)
         return commit
 
     def revert(self, commit: str, author: str) -> Commit:
-        """Create a revert commit. It is not applied: that is a separate act."""
+        """Create a revert commit. Applying it is a separate act.
+
+        Refused when what the commit changed was changed again since. Git
+        stops half way there, with its conflict markers written in the
+        inventory, so the attempt is taken back before the refusal.
+        """
         reverted = self._commit_hash(commit)
-        self._git(
-            "-c",
-            f"user.name={author}",
-            "-c",
-            f"user.email={author}@{_COMMITTER_NAME}",
-            "revert",
-            "--no-edit",
-            reverted,
-        )
-        return self.history(limit=1)[0]
+        with self.writing():
+            try:
+                self._git(
+                    "-c",
+                    f"user.name={author}",
+                    "-c",
+                    f"user.email={author}@{_COMMITTER_NAME}",
+                    "revert",
+                    "--no-edit",
+                    reverted,
+                )
+            except RepositoryError as error:
+                if not (self._path / ".git" / "REVERT_HEAD").exists():
+                    raise
+                self._git("revert", "--abort")
+                raise RepositoryError(
+                    f"What {reverted[:12]} changed was changed again since, so "
+                    "it cannot be reverted on its own. Nothing was written: "
+                    "revert the later commits first, or edit the file."
+                ) from error
+            return self.history(limit=1)[0]
 
     def export(self) -> bytes:
         """The whole repository as a tarball, git directory included.
@@ -713,6 +819,9 @@ class InventoryRepository:
             {
                 "GIT_COMMITTER_NAME": _COMMITTER_NAME,
                 "GIT_COMMITTER_EMAIL": f"{_COMMITTER_NAME}@localhost",
+                # A path is the name of one file. Git reads `*` and `[` in one
+                # as a pattern, which would commit the files it matches.
+                "GIT_LITERAL_PATHSPECS": "1",
                 # The repository is root owned inside the container and the
                 # process is root, but a bind mount can still look dubious to
                 # git. This is a repository the service owns outright.

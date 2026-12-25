@@ -123,12 +123,12 @@ The heart of the API. See [inventory.md](inventory.md).
 | POST | `/inventory/validate` | Validate a candidate without committing, returns the failing rules |
 | GET | `/inventory/diff?from=&to=` | Diff between two commits, or between the working copy and HEAD. `from` and `to` are any name git has for a commit, and anything else is a 404 `unknown_commit` |
 | GET | `/inventory/history` | Commits with author, message, timestamp |
-| POST | `/inventory/revert/{commit}` | Create a revert commit, does not apply it |
+| POST | `/inventory/revert/{commit}` | Create a revert commit, does not apply it. `409 revert_failed` where a later commit changed the same lines, and nothing is written |
 
 | POST | `/inventory/import` | Replace the inventory with one the operator brought, committed whole |
 | POST | `/inventory/raw/check` | Parse, validate and ask Ansible about a whole file, committing nothing |
 | POST | `/inventory/raw/assist` | What this service has to say about a file being typed: a variable nothing reads, meaning neither the installed collection, nor Ansible itself, nor a `{{ }}` in the file, with the name that was probably meant when one is close, and a variable written where nothing will read it, a guest's on a machine or a machine's on a guest entry. `roles_read` says whether the collection could be read at all, and the unknown half is skipped when it could not. Remarks rather than findings: none of them refuses a commit, and `validate()` never sees them. Asked only when the assistant switch on the page is on |
-| PUT | `/inventory/raw` | Commit the file as the operator typed it, `If-Match` on the commit hash |
+| PUT | `/inventory/raw` | Commit the file as the operator typed it, `If-Match` on the commit hash, compared when the commit is made: of two saves from the same reading, one is committed and the other answers `409 stale_write` |
 
 `GET /inventory/proposed` is the seed of first boot, offered again at any
 time. The page puts it in the editor as an unsaved candidate, so a machine
@@ -179,7 +179,7 @@ holds. The folder carries them, and a run mounts it where a checkout of
 | GET | `/inventory/references` | Every path the inventory names, where it resolves, and where to upload a missing one |
 | GET | `/inventory/files/{path}` | One versioned file, byte for byte |
 | PUT | `/inventory/files/{path}` | Store one versioned file, body is the file, one commit |
-| DELETE | `/inventory/files/{path}` | Remove one versioned file, one commit |
+| DELETE | `/inventory/files/{path}` | Remove one versioned file, one commit, and no commit for a file that was in none |
 | GET | `/inventory/artefacts/{path}` | One artefact, byte for byte |
 | PUT | `/inventory/artefacts/{path}` | Store one artefact, body streamed to disk, no commit |
 | DELETE | `/inventory/artefacts/{path}` | Remove one artefact |
