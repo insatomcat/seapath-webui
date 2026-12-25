@@ -19,6 +19,13 @@ Dates are the date of the release commit. The milestones these versions belong
 to are described in [README.md](README.md), and what remains to be checked on
 real hardware is in [docs/validation.md](docs/validation.md).
 
+## 0.3.255 - 2026-12-25
+
+- fix: guessing a password costs something, and a session can end
+- fix: the hash of a guest's root password leaves with the run
+- fix: one writer at a time on the trust files
+- fix: an account with no password cannot sign in
+
 ## 0.3.254 - 2026-12-25
 
 - fix: a page saves against the commit its text was read at
