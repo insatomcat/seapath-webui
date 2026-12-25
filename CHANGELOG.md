@@ -19,6 +19,12 @@ Dates are the date of the release commit. The milestones these versions belong
 to are described in [README.md](README.md), and what remains to be checked on
 real hardware is in [docs/validation.md](docs/validation.md).
 
+## 0.3.257 - 2026-12-25
+
+- fix: a run going is written once a second, an ended one is read once
+- fix: a large upload does not hold up everybody else
+- feat: scripts and stylesheets cross the network compressed
+
 ## 0.3.256 - 2026-12-25
 
 - fix: a console loses no input and holds no more than it can show
