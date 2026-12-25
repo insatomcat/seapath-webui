@@ -336,11 +336,12 @@ def _names(context: _Context, machines: list[SurveyedMachine]) -> dict[str, str]
                 ),
                 machine.address,
             )
-    chosen = list(names.values())
+    # Host names are compared without their case, by `/etc/hosts` and by DNS.
+    chosen = [name.lower() for name in names.values()]
     for address, name in names.items():
         if not _HOSTNAME.match(name):
             context.note(Level.ERROR, f"{name!r} cannot be a hostname.", address)
-        elif chosen.count(name) > 1:
+        elif chosen.count(name.lower()) > 1:
             context.note(Level.ERROR, f"Two machines are called {name}.", address)
     return names
 
@@ -436,6 +437,9 @@ def _roles(
                 )
             )
         )
+    for address, role in roles.items():
+        if role not in ("hypervisor", "observer"):
+            context.note(Level.ERROR, f"{role!r} is not a role.", address)
     hypervisors = [address for address, role in roles.items() if role == "hypervisor"]
     if len(hypervisors) < 2:
         context.note(
@@ -625,6 +629,14 @@ def _cluster_links(
                     address,
                 )
                 chosen = []
+            unknown = [name for name in chosen if name not in free]
+            if unknown:
+                context.note(
+                    Level.ERROR,
+                    f"{_enumerate(unknown)} cannot be a cluster interface of "
+                    f"{names[address]}: it is no free NIC of that machine.",
+                    address,
+                )
             pairs[address] = chosen
             evidence = Evidence.ANSWERED if chosen else Evidence.MISSING
         if evidence is Evidence.MISSING:
@@ -893,16 +905,25 @@ def _cluster_network(
     if clash:
         context.note(Level.ERROR, clash)
         return None, {}
-    hosts = list(network.hosts())
-    addresses = {}
-    for index, machine in enumerate(machines):
-        held = configured.get(machine.address)
-        addresses[machine.address] = (
-            str(held.ip)
-            if held is not None and held.ip in network
-            else str(hosts[index])
-        )
-    return network, addresses
+    # An address a machine already has stays with it, and the others take what
+    # is left: a machine replaced in a running cluster is the usual case, and
+    # the first address of the network is then somebody's.
+    held = {
+        place: str(item.ip) for place, item in configured.items() if item.ip in network
+    }
+    for place, ip in held.items():
+        if list(held.values()).count(ip) > 1:
+            context.note(
+                Level.ERROR,
+                f"{ip} is the cluster address of more than one machine. Correct "
+                "it on the machines before describing them.",
+                place,
+            )
+    # Read one at a time: a network may hold millions of them.
+    free = (str(ip) for ip in network.hosts() if str(ip) not in held.values())
+    return network, {
+        machine.address: held.get(machine.address) or next(free) for machine in machines
+    }
 
 
 def _free_network(machines: list[SurveyedMachine]) -> str:
@@ -998,7 +1019,16 @@ def _ptp(
                 unsure=bool(proposed),
             )
         )
-        if value:
+        if value and value not in clocks:
+            # An answer the page keeps, given before the NIC became a cluster
+            # port or left the machine.
+            context.note(
+                Level.ERROR,
+                f"{value} cannot be the PTP interface of {names[address]}: it is "
+                "no free NIC with a hardware clock. Choose it again.",
+                address,
+            )
+        elif value:
             chosen[address] = str(value)
     return chosen
 
@@ -1374,7 +1404,7 @@ def _render(
         if image is None and images[machine.address]:
             entry[WEBUI_IMAGE_VARIABLE] = _scalar(images[machine.address])
         _annotate(entry, comments)
-        hosts[machine.name] = entry
+        hosts[_scalar(machine.name)] = entry
 
     shared_vars = CommentedMap()
     if account is not None:
@@ -1412,7 +1442,9 @@ def _render(
     document["all"] = CommentedMap(hosts=hosts, vars=shared_vars)
 
     hypervisor_group = CommentedMap()
-    hypervisor_group["hosts"] = CommentedMap((m.name, None) for m in hypervisors)
+    hypervisor_group["hosts"] = CommentedMap(
+        (_scalar(m.name), None) for m in hypervisors
+    )
     hypervisor_vars = CommentedMap()
     if isolation:
         hypervisor_vars["isolcpus"] = _scalar(isolation)
@@ -1420,7 +1452,11 @@ def _render(
     hypervisor_group["vars"] = hypervisor_vars
     document["hypervisors"] = hypervisor_group
     document["observers"] = CommentedMap(
-        hosts=CommentedMap((m.name, None) for m in observers) if observers else None
+        hosts=(
+            CommentedMap((_scalar(m.name), None) for m in observers)
+            if observers
+            else None
+        )
     )
 
     members = CommentedMap()
@@ -1441,7 +1477,7 @@ def _render(
         if machine.role == "hypervisor":
             entry["ceph_osd_disks"] = _sequence(machine.osd_disks)
         _annotate(entry, comments)
-        members[machine.name] = entry
+        members[_scalar(machine.name)] = entry
 
     member_vars = CommentedMap()
     member_vars["deploy_cephfs"] = shared.deploy_cephfs

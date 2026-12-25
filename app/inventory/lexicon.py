@@ -403,7 +403,7 @@ def _literal(value: object) -> str:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, int | str):
+    if isinstance(value, int | float | str):
         rendered = " ".join(str(value).split())
     else:
         rendered = yaml.safe_dump(value, default_flow_style=True, width=10**6).strip()

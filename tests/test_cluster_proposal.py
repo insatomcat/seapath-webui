@@ -13,6 +13,7 @@ host for host.
 from __future__ import annotations
 
 import subprocess
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -539,3 +540,122 @@ def test_a_probe_seeing_only_other_machines_says_so() -> None:
         and note.host == "192.168.200.121"
         for note in proposal.notes
     )
+
+
+# Answers and readings that do not fit together
+
+
+def _on_the_ring(machine, address: str, prefix: int = 24) -> None:
+    machine.network.interfaces.append(
+        NetworkInterface(
+            name="team0",
+            kind="virtual",
+            addresses=[
+                InterfaceAddress(address=address, prefix_length=prefix, family="inet")
+            ],
+        )
+    )
+
+
+def test_a_machine_joining_two_configured_ones_takes_a_free_address() -> None:
+    """A replaced machine: two of the three already hold their ring address."""
+    machines = clusterfixture.machines()
+    _on_the_ring(machines[1], "192.168.55.1")
+    _on_the_ring(machines[2], "192.168.55.2")
+
+    proposal = _propose(machines=machines)
+
+    assert [m.cluster_address for m in proposal.machines] == [
+        "192.168.55.3",
+        "192.168.55.1",
+        "192.168.55.2",
+    ]
+
+
+def test_one_ring_address_on_two_machines_is_refused() -> None:
+    machines = clusterfixture.machines()
+    for machine in machines:
+        _on_the_ring(machine, "192.168.55.1")
+
+    proposal = _propose(machines=machines)
+
+    assert any("192.168.55.1" in message for message in _errors(proposal))
+    assert not proposal.ready
+
+
+def test_a_vast_cluster_network_is_not_listed_address_by_address() -> None:
+    answers = {**REFERENCE_ANSWERS, "cluster_network": "10.0.0.0/8"}
+
+    tracemalloc.start()
+    proposal = _propose(answers=answers)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    assert [m.cluster_address for m in proposal.machines] == [
+        "10.0.0.1",
+        "10.0.0.2",
+        "10.0.0.3",
+    ]
+    assert peak < 50 * 1024 * 1024
+
+
+def test_a_ptp_port_answered_before_it_became_a_cluster_port_is_refused() -> None:
+    """The page sends every answer back, the ones a later answer undid too."""
+    machines = clusterfixture.machines()
+    machines[0].ptp_interfaces = ["eno12419", "eno3"]
+    address = machines[0].address
+    answers = {
+        **REFERENCE_ANSWERS,
+        f"ptp_interface.{address}": "eno12419",
+        f"cluster_interfaces.{address}": ["eno12419", "eno2"],
+    }
+
+    proposal = _propose(machines=machines, answers=answers)
+
+    assert any("eno12419" in m and "PTP" in m for m in _errors(proposal))
+    assert not proposal.ready
+    assert "ptp_interface" not in resolve(proposal.document)["node1"]
+
+
+@pytest.mark.parametrize("interface", ["eno9", "br0", "eno1"])
+def test_a_cluster_interface_nobody_offered_is_refused(interface) -> None:
+    address = "192.168.200.121"
+    offered = _question(_propose(), f"cluster_interfaces.{address}").options
+    assert interface not in [option.value for option in offered]
+    answers = {
+        **REFERENCE_ANSWERS,
+        f"cluster_interfaces.{address}": [interface, "eno2"],
+    }
+
+    proposal = _propose(answers=answers)
+
+    assert any(interface in message for message in _errors(proposal))
+    assert not proposal.ready
+
+
+def test_a_role_nobody_offered_is_refused() -> None:
+    answers = {**REFERENCE_ANSWERS, "role.192.168.200.121": "hypervisr"}
+
+    proposal = _propose(answers=answers)
+
+    assert any("hypervisr" in message for message in _errors(proposal))
+    assert not proposal.ready
+
+
+def test_names_differing_by_their_case_alone_are_one_name() -> None:
+    answers = {**REFERENCE_ANSWERS, "name.192.168.200.121": "NODE2"}
+
+    proposal = _propose(answers=answers)
+
+    assert any("Two machines are called" in message for message in _errors(proposal))
+
+
+@pytest.mark.parametrize("name", ["yes", "123", "0x1f", "1e3", "null"])
+def test_a_name_yaml_reads_as_something_else_is_quoted(name) -> None:
+    answers = {**REFERENCE_ANSWERS, "name.192.168.200.121": name}
+
+    proposal = _propose(answers=answers)
+
+    assert proposal.ready, proposal.notes
+    assert name in parse(proposal.document).cluster_members
+    assert name in resolve(proposal.document)

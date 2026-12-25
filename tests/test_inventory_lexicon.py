@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from app.inventory.lexicon import forget, read
+from app.inventory.lexicon import _literal, forget, read
 
 # What one role of the collection looks like on disk. The variable table is
 # copied from the shape `seapath-ansible` actually uses, headers included,
@@ -307,3 +307,8 @@ def test_a_collection_shipped_inside_the_collection_is_not_read(
     assert "keycloak_realm" not in found.declarations
     assert "keycloak_port" not in found.declarations
     assert not found.knows("bad_beers")
+
+
+def test_a_decimal_default_is_shown_as_the_role_writes_it() -> None:
+    """Dumped as a document of its own, it came with the `...` that ends one."""
+    assert _literal(1.5) == "1.5"
