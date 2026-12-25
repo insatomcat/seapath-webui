@@ -44,6 +44,16 @@ _CONNECT_TIMEOUT_SECONDS = 10
 _TERMINATE_GRACE_SECONDS = 3
 _DIAGNOSTIC_BYTES = 4 * 1024
 
+# How much output waits here for a browser that is behind. Above the first, the
+# terminal is left unread, which is what makes the program at the far end wait;
+# below the second, it is read again.
+_HELD_BYTES = 256 * 1024
+_RESUME_BYTES = 64 * 1024
+
+# How long a terminal may take none of what is typed. The ssh reads its own at
+# once, so this is a connection that has stopped.
+_STALLED_SECONDS = 30.0
+
 # The child's environment, written out rather than inherited. The service runs
 # with whatever the container gave it, and a shell is not the place to find out
 # which of those variables mattered.
@@ -76,7 +86,8 @@ class ConsoleProcess(Protocol):
     async def read(self) -> bytes:
         """The next chunk of output, or `b""` once the session is over."""
 
-    def write(self, data: bytes) -> None: ...
+    async def write(self, data: bytes) -> None:
+        """Send all of this, or raise `TimeoutError` where it is not taken."""
 
     def resize(self, columns: int, lines: int) -> None: ...
 
@@ -200,6 +211,9 @@ class PtyConsoleProcess:
         self._process = process
         self._master: int | None = master
         self._chunks: asyncio.Queue[bytes] = asyncio.Queue()
+        self._held = 0
+        self._paused = False
+        self._room: asyncio.Future[None] | None = None
         self._loop = asyncio.get_running_loop()
         self._ended = False
         os.set_blocking(master, False)
@@ -217,25 +231,49 @@ class PtyConsoleProcess:
         if not data:
             self._detach()
         self._chunks.put_nowait(data)
+        self._held += len(data)
+        if self._held >= _HELD_BYTES and self._master is not None:
+            self._loop.remove_reader(self._master)
+            self._paused = True
 
     async def read(self) -> bytes:
         if self._ended and self._chunks.empty():
             return b""
         data = await self._chunks.get()
+        self._held -= len(data)
+        if self._paused and self._held <= _RESUME_BYTES and self._master is not None:
+            self._paused = False
+            self._loop.add_reader(self._master, self._on_readable)
         if not data:
             self._ended = True
         return data
 
-    def write(self, data: bytes) -> None:
-        if self._master is None:
-            return
+    async def write(self, data: bytes) -> None:
+        # A terminal takes a few kilobytes at a time, and a paste is longer.
+        left = memoryview(data)
+        while left and self._master is not None:
+            try:
+                left = left[os.write(self._master, left) :]
+            except BlockingIOError:
+                await self._wait_for_room()
+            except OSError:
+                # The far end is gone, which the read side reports.
+                logger.debug("Dropped console input, the terminal is closed")
+                return
+
+    async def _wait_for_room(self) -> None:
+        self._room = self._loop.create_future()
+        self._loop.add_writer(self._master, self._on_room)
         try:
-            os.write(self._master, data)
-        except (BlockingIOError, OSError):
-            # Keystrokes, not a stream: a terminal input buffer that is full
-            # means the session is already gone or wedged, and the read side
-            # is what reports that.
-            logger.debug("Dropped console input, the terminal did not accept it")
+            await asyncio.wait_for(self._room, _STALLED_SECONDS)
+        finally:
+            self._room = None
+            if self._master is not None:
+                self._loop.remove_writer(self._master)
+
+    def _on_room(self) -> None:
+        if self._room is not None and not self._room.done():
+            self._room.set_result(None)
 
     def resize(self, columns: int, lines: int) -> None:
         if self._master is None:
@@ -263,8 +301,11 @@ class PtyConsoleProcess:
         if self._master is None:
             return
         self._loop.remove_reader(self._master)
+        self._loop.remove_writer(self._master)
         os.close(self._master)
         self._master = None
+        # Whoever was writing has nothing left to write to.
+        self._on_room()
 
 
 class PipeStreamProcess:

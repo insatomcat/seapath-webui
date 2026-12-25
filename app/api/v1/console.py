@@ -421,7 +421,14 @@ async def _to_terminal(
         if kind == "input":
             data = payload.get("data")
             if isinstance(data, str):
-                process.write(data.encode())
+                try:
+                    await process.write(data.encode())
+                except TimeoutError:
+                    return _Ending(
+                        _FAILED,
+                        "the terminal stopped taking input, so part of what was "
+                        "last typed or pasted may be missing",
+                    )
         elif kind == "resize":
             columns, lines = clamp_window(
                 _as_int(payload.get("columns"), _DEFAULT_COLUMNS),

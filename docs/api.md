@@ -692,7 +692,8 @@ through. A name that is not a guest of the inventory closes with `4404`
   `4401` unauthenticated or signed out since, `4403` role, `4404` a host that
   is not a target, `4409` disabled, busy, trust not provisioned, or no host key
   recorded for the target (`host_key_unknown`), `4408` idle timeout, `1008` an
-  origin that is not this page's.
+  origin that is not this page's, `4500` a stream that failed, or a terminal
+  that took none of what was typed for thirty seconds.
   The close reason carries the operator facing message, and the panel prints it.
 
 `/node/console/graphic?guest=<name>` is a guest's graphic console, its VNC

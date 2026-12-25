@@ -40,7 +40,7 @@ class FakeConsoleProcess:
     async def read(self) -> bytes:
         return await self._chunks.get()
 
-    def write(self, data: bytes) -> None:
+    async def write(self, data: bytes) -> None:
         # End of transmission, which is what closes a real shell too.
         if b"\x04" in data:
             self._emit(b"\r\nlogout\r\n")
