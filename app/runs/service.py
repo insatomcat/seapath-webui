@@ -10,7 +10,8 @@ import re
 import shutil
 import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -64,6 +65,10 @@ _SWITCH_WORDS = {
 # How often the queue looks at the lock when no run ending has woken it, which
 # is the case of a collection installation letting go.
 _QUEUE_POLL_SECONDS = 2.0
+
+# How often the record of a run going is written, at most. What the run did in
+# between is in its event stream, where each event is written as it comes.
+_RECORD_SECONDS = 1.0
 
 
 class PlaybookAvailability(BaseModel):
@@ -123,6 +128,58 @@ class _Prepared:
     staged: staging.Staging | None = None
     playbook: str | None = None
     seeded: str | None = None
+
+
+class _Recorder:
+    """Writes the record of a run going, as often as it is worth reading.
+
+    The record is one file, written whole, and an event moves one line of it: a
+    convergence of three machines is five thousand events and wrote a hundred
+    and fifty megabytes. So the events only say that it moved, and a thread
+    writes it. A thread rather than the next event, because the next event can
+    be minutes away, and the task that takes them is the one to show.
+    """
+
+    def __init__(self, store: RunStore, record: RunRecord) -> None:
+        self._store = store
+        self._record = record
+        self._moved = False
+        self._lock = threading.Lock()
+        self._ended = threading.Event()
+        self._thread = threading.Thread(
+            target=self._write, name=f"record-{record.id}", daemon=True
+        )
+
+    def start(self) -> None:
+        self._thread.start()
+
+    @contextmanager
+    def moving(self) -> Iterator[None]:
+        """Around what changes the record, so it is never written half changed."""
+        with self._lock:
+            yield
+            self._moved = True
+
+    def stop(self) -> None:
+        """Leave the record to the caller, whose own write is the last."""
+        self._ended.set()
+        if self._thread.is_alive():
+            self._thread.join()
+
+    def _write(self) -> None:
+        while not self._ended.wait(_RECORD_SECONDS):
+            with self._lock:
+                if not self._moved:
+                    continue
+                self._moved = False
+                try:
+                    self._store.save(self._record)
+                except OSError as error:
+                    logger.warning(
+                        "The progress of run %s was not kept: %s",
+                        self._record.id,
+                        error,
+                    )
 
 
 class RunService:
@@ -1423,17 +1480,18 @@ class RunService:
 
     def _execute(self, record: RunRecord, request: RunRequest) -> None:
         run_progress = RunProgress()
+        record.progress = run_progress
+        recorder = _Recorder(self._store, record)
 
         # A trace the disk refuses is a hole in the trace. Raised from here it
         # would end the run, or record as failed one that converged everything.
         def on_event(event: dict) -> None:
-            progress.apply_event(run_progress, event)
+            with recorder.moving():
+                progress.apply_event(run_progress, event)
             summary = progress.summarise(event)
-            record.progress = run_progress
             try:
                 if summary is not None:
                     self._store.append_event(record.id, summary)
-                self._store.save(record)
             except OSError as error:
                 logger.warning("An event of run %s was not kept: %s", record.id, error)
 
@@ -1444,6 +1502,7 @@ class RunService:
                 logger.warning("Output of run %s was not kept: %s", record.id, error)
 
         try:
+            recorder.start()
             outcome = self._adapter.execute(
                 request,
                 on_event=on_event,
@@ -1458,14 +1517,14 @@ class RunService:
             record.state = RunState.FAILED
             record.message = str(error)
         finally:
-            # First, and before the record says the run ended. The record is
-            # what every reader watches, this service's own listeners included,
-            # so anything that sees a finished run has to find a copy already
-            # wiped. The play has read the seed by now, whatever the run's
-            # state.
+            # The record has one writer, which is this thread from here on.
+            recorder.stop()
+            # Before the record says the run ended. The record is what every
+            # reader watches, this service's own listeners included, so anything
+            # that sees a finished run has to find a copy already wiped. The
+            # play has read the seed by now, whatever the run's state.
             self._wipe_seed(record, request.inventory_file)
             record.finished_at = datetime.now(tz=UTC)
-            record.progress = run_progress
             # Saved with the final state rather than after it, so no reader sees
             # a run ended with its listeners done before they have started.
             record.followups = bool(self._finished)

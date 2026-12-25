@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import shutil
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,6 +48,10 @@ _RESULTS = "results"
 _ARTIFACTS = "artifacts"
 _JOB_EVENTS = "job_events"
 _JOB_EVENTS_ARCHIVE = "job_events.jsonl.gz"
+
+# How many records of ended runs are held parsed. As many as a node keeps by
+# default, and about ten megabytes when every one of them converged a cluster.
+_HELD_RECORDS = 300
 
 
 class RunLocked(Exception):
@@ -102,6 +107,10 @@ class RunStore:
         # what it said before, a run going most often, and is answered from
         # here until a write goes through.
         self._unwritten: dict[str, RunRecord] = {}
+        # The records of ended runs, each with the file it was read from. Two
+        # hundred are asked for by one page, and an ended run does not move.
+        self._read: dict[str, tuple[tuple[int, int, int], RunRecord]] = {}
+        self._reading = threading.Lock()
 
     @property
     def root(self) -> Path:
@@ -162,15 +171,35 @@ class RunStore:
         self._unwritten.pop(record.id, None)
 
     def load(self, run_id: str) -> RunRecord | None:
+        """The record of a run, for its reader to change as it likes.
+
+        Its fields, that is: what they hold is shared with every other reader
+        of a run that ended.
+        """
         unwritten = self._unwritten.get(run_id)
         if unwritten is not None:
             return unwritten.model_copy(deep=True)
+        path = self.directory(run_id) / _RECORD
         try:
-            return RunRecord.model_validate_json(
-                (self.directory(run_id) / _RECORD).read_text()
-            )
+            # Before the read: a file replaced in between is read again next
+            # time, where the other order would hold the old one for good.
+            found = path.stat()
+            file = (found.st_ino, found.st_size, found.st_mtime_ns)
+            held = self._read.get(run_id)
+            if held is not None and held[0] == file:
+                return held[1].model_copy()
+            record = RunRecord.model_validate_json(path.read_text())
         except (OSError, ValueError):
+            with self._reading:
+                self._read.pop(run_id, None)
             return None
+        if record.finished:
+            with self._reading:
+                self._read[run_id] = (file, record)
+                if len(self._read) > _HELD_RECORDS:
+                    # The oldest, since what every page asks for is the newest.
+                    del self._read[min(self._read)]
+        return record.model_copy()
 
     def list(self, limit: int = 50) -> list[RunRecord]:
         """The newest runs, most recent first.
