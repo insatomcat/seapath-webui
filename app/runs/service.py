@@ -55,6 +55,12 @@ logger = logging.getLogger(__name__)
 # message rendered as text is noise an operator has to read around.
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
+# What a switch may be sent as, the words Ansible itself reads as a boolean.
+_SWITCH_WORDS = {
+    **dict.fromkeys(("true", "yes", "on", "1", "y", "t"), True),
+    **dict.fromkeys(("false", "no", "off", "0", "n", "f"), False),
+}
+
 # How often the queue looks at the lock when no run ending has woken it, which
 # is the case of a collection installation letting go.
 _QUEUE_POLL_SECONDS = 2.0
@@ -889,11 +895,10 @@ class RunService:
 
         try:
             self._stage(prepared, play, writable, root_passwords)
-        except Exception:
-            self._store.release(run_id)
+        except Exception as error:
+            self._abandon(prepared, error)
             raise
-        request = self._begin(prepared)
-        self._spawn(record, request)
+        self._start(prepared)
         return record
 
     def _try_acquire(self, run_id: str) -> bool:
@@ -954,8 +959,12 @@ class RunService:
             prepared.playbook = str(target)
         self._store.save(record)
 
-    def _begin(self, prepared: _Prepared) -> RunRequest:
-        """Start a staged run, holding the lock already."""
+    def _start(self, prepared: _Prepared) -> None:
+        """Start a staged run, holding the lock already.
+
+        Raises when it could not start. The record then says so and the lock
+        has been given back.
+        """
         record = prepared.record
         staged = prepared.staged
         try:
@@ -963,61 +972,94 @@ class RunService:
             # under a run that is reading them.
             self._before_launch()
             if prepared.seeded is not None:
-                staged.inventory_file.write_text(prepared.seeded)
                 self._seeded.add(record.id)
-        except Exception:
-            # A run that never started leaves a staged copy nothing will read
-            # and nothing will wipe at the end, so it is wiped here.
-            if record.id in self._seeded:
-                seed.wipe(staged.inventory_file)
-                self._seeded.discard(record.id)
-            self._store.release(record.id)
+                staged.inventory_file.write_text(prepared.seeded)
+            request = self._request(
+                record,
+                prepared.entry,
+                prepared.directory,
+                staged,
+                prepared.extra_vars,
+                prepared.playbook,
+                prepared.limit,
+            )
+            record.state = RunState.RUNNING
+            record.started_at = datetime.now(tz=UTC)
+            # Read again at the start: a run that waited may start on a
+            # collection installed while it waited, and the mirror links to
+            # whichever is installed when it plays.
+            record.collection_version = self.collection_version()
+            # Recorded before the thread starts, so the run view shows the
+            # exact invocation while it is going, and still shows it on a run
+            # that ends without ever coming back here.
+            record.command = build_command(request)
+            self._current = record.id
+            self._store.save(record)
+            audit_event(
+                "run.launched",
+                run=record.id,
+                playbook=prepared.entry.id,
+                user=record.launched_by,
+                check=record.check,
+                commit=record.inventory_commit,
+                # The audit trail says what was played, not only what was asked
+                # for: a convergence of one machine and a convergence of five
+                # are different acts under the same playbook name.
+                limit=prepared.limit or "",
+                machines=",".join(record.machines or []),
+            )
+            threading.Thread(
+                target=self._execute,
+                args=(record, request),
+                name=f"run-{record.id}",
+                daemon=True,
+            ).start()
+        except Exception as error:
+            self._abandon(prepared, error)
             raise
 
-        request = self._request(
-            record,
-            prepared.entry,
-            prepared.directory,
-            staged,
-            prepared.extra_vars,
-            prepared.playbook,
-            prepared.limit,
-        )
-        record.state = RunState.RUNNING
-        record.started_at = datetime.now(tz=UTC)
-        # Read again at the start: a run that waited may start on a collection
-        # installed while it waited, and the mirror links to whichever is
-        # installed when it plays.
-        record.collection_version = self.collection_version()
-        # Recorded before the thread starts, so the run view shows the exact
-        # invocation while it is going, and still shows it on a run that ends
-        # without ever coming back here.
-        record.command = build_command(request)
-        self._current = record.id
-        self._store.save(record)
-        audit_event(
-            "run.launched",
-            run=record.id,
-            playbook=prepared.entry.id,
-            user=record.launched_by,
-            check=record.check,
-            commit=record.inventory_commit,
-            # The audit trail says what was played, not only what was asked
-            # for: a convergence of one machine and a convergence of five are
-            # different acts under the same playbook name.
-            limit=prepared.limit or "",
-            machines=",".join(record.machines or []),
-        )
-        return request
+    def _abandon(self, prepared: _Prepared, error: Exception) -> None:
+        """End a run that holds the lock and never started."""
+        record = prepared.record
+        try:
+            if prepared.staged is not None:
+                # Nothing will read this copy and nothing else will wipe it.
+                self._wipe_seed(record, prepared.staged.inventory_file)
+            self._never_started(record, error)
+        finally:
+            self._give_back(record)
+        audit_event("run.finished", run=record.id, state=record.state.value)
 
-    def _spawn(self, record: RunRecord, request: RunRequest) -> None:
-        thread = threading.Thread(
-            target=self._execute,
-            args=(record, request),
-            name=f"run-{record.id}",
-            daemon=True,
-        )
-        thread.start()
+    def _never_started(self, record: RunRecord, error: Exception) -> None:
+        """Say so on the record, which would otherwise read as a run going."""
+        record.state = RunState.FAILED
+        record.finished_at = datetime.now(tz=UTC)
+        record.message = f"This run could not start: {error}"
+        self._keep(record)
+
+    def _give_back(self, record: RunRecord) -> None:
+        """Let the lock go, and wake the queue whose turn it is."""
+        self._store.release(record.id)
+        if self._current == record.id:
+            self._current = None
+        self._turn.set()
+
+    def _keep(self, record: RunRecord) -> None:
+        """Save a record where a refusal must not stop what follows.
+
+        What follows is giving the lock back. The store answers with the record
+        as it is here until the disk takes it.
+        """
+        try:
+            self._store.save(record)
+        except OSError:
+            logger.exception("The record of run %s could not be written", record.id)
+
+    def _wipe_seed(self, record: RunRecord, inventory_file: Path) -> None:
+        """Take the root password hashes out of this run's own inventory."""
+        if record.id in self._seeded:
+            seed.wipe(inventory_file)
+            self._seeded.discard(record.id)
 
     # The queue
 
@@ -1035,10 +1077,7 @@ class RunService:
         except Exception as error:
             # The directory says queued by now, and nothing would ever take
             # the run out of the queue it is not in.
-            record.state = RunState.FAILED
-            record.finished_at = datetime.now(tz=UTC)
-            record.message = f"This run could not be queued: {error}"
-            self._store.save(record)
+            self._never_started(record, error)
             raise
         with self._queue_lock:
             self._queue.append(prepared)
@@ -1066,8 +1105,9 @@ class RunService:
         The head of the queue starts the moment it can take the lock. It is
         woken by the end of a run, and polls besides, since a collection
         installation takes the same lock and says nothing when it lets go.
-        A run that fails does not stop the ones behind it: each was confirmed
-        on its own, against its own frozen inventory.
+        A run that fails does not stop the ones behind it, and neither does
+        one that could not start: each was confirmed on its own, against its
+        own frozen inventory.
         """
         while True:
             with self._queue_lock:
@@ -1075,7 +1115,14 @@ class RunService:
                     self._dispatcher = None
                     return
                 head = self._queue[0]
-                if self._try_acquire(head.record.id):
+                try:
+                    taken = self._try_acquire(head.record.id)
+                except OSError:
+                    # This thread is the whole queue, so it waits for the disk
+                    # rather than ending on it.
+                    logger.exception("The queue could not take the run lock")
+                    taken = False
+                if taken:
                     self._queue.popleft()
                     self._turn.clear()
                 else:
@@ -1085,17 +1132,9 @@ class RunService:
                 self._turn.clear()
                 continue
             try:
-                request = self._begin(head)
-            except Exception as error:
+                self._start(head)
+            except Exception:
                 logger.exception("Queued run %s could not start", head.record.id)
-                record = head.record
-                record.state = RunState.FAILED
-                record.finished_at = datetime.now(tz=UTC)
-                record.message = f"This run could not start when its turn came: {error}"
-                self._store.save(record)
-                audit_event("run.finished", run=record.id, state=record.state.value)
-                continue
-            self._spawn(head.record, request)
 
     def queued(self) -> list[RunRecord]:
         """The runs waiting for their turn, the next one first."""
@@ -1118,7 +1157,7 @@ class RunService:
                     "Taken out of the queue before its turn came. It reached "
                     "no machine."
                 )
-                self._store.save(record)
+                self._keep(record)
                 audit_event("run.dequeued", run=run_id)
                 return record
         record = self._store.load(run_id)
@@ -1362,19 +1401,30 @@ class RunService:
     def _execute(self, record: RunRecord, request: RunRequest) -> None:
         run_progress = RunProgress()
 
+        # A trace the disk refuses is a hole in the trace. Raised from here it
+        # would end the run, or record as failed one that converged everything.
         def on_event(event: dict) -> None:
             progress.apply_event(run_progress, event)
             summary = progress.summarise(event)
-            if summary is not None:
-                self._store.append_event(record.id, summary)
             record.progress = run_progress
-            self._store.save(record)
+            try:
+                if summary is not None:
+                    self._store.append_event(record.id, summary)
+                self._store.save(record)
+            except OSError as error:
+                logger.warning("An event of run %s was not kept: %s", record.id, error)
+
+        def on_output(text: str) -> None:
+            try:
+                self._store.append_log(record.id, text)
+            except OSError as error:
+                logger.warning("Output of run %s was not kept: %s", record.id, error)
 
         try:
             outcome = self._adapter.execute(
                 request,
                 on_event=on_event,
-                on_output=lambda text: self._store.append_log(record.id, text),
+                on_output=on_output,
                 should_cancel=lambda: record.id in self._cancelled,
             )
             record.return_code = outcome.return_code
@@ -1390,19 +1440,14 @@ class RunService:
             # so anything that sees a finished run has to find a copy already
             # wiped. The play has read the seed by now, whatever the run's
             # state.
-            if record.id in self._seeded:
-                seed.wipe(request.inventory_file)
-                self._seeded.discard(record.id)
+            self._wipe_seed(record, request.inventory_file)
             record.finished_at = datetime.now(tz=UTC)
             record.progress = run_progress
             # Saved with the final state rather than after it, so no reader sees
             # a run ended with its listeners done before they have started.
             record.followups = bool(self._finished)
-            self._store.save(record)
-            self._store.release(record.id)
-            if self._current == record.id:
-                self._current = None
-            self._turn.set()
+            self._keep(record)
+            self._give_back(record)
             self._cancelled.discard(record.id)
             self._store.compact(record.id)
             audit_event("run.finished", run=record.id, state=record.state.value)
@@ -1413,7 +1458,7 @@ class RunService:
                 logger.exception("A listener of run %s raised", record.id)
         if record.followups:
             record.followups = False
-            self._store.save(record)
+            self._keep(record)
 
     @staticmethod
     def _final_state(outcome, run_progress: RunProgress) -> RunState:
@@ -1614,7 +1659,17 @@ def _checked_value(entry: PlaybookEntry, spec: VariableSpec, value: Any) -> Any:
     Each one is checked against the bound that makes it safe.
     """
     if spec.type is VariableType.BOOLEAN:
-        return bool(value)
+        word = str(value).strip().lower()
+        if isinstance(value, bool | int | str) and word in _SWITCH_WORDS:
+            return _SWITCH_WORDS[word]
+        # Asked again rather than guessed: two of these decide whether a
+        # hypervisor reboots, and `bool("false")` is true.
+        raise ApiError(
+            "invalid_variable",
+            f"{spec.name} takes true or false. {value!r} is neither.",
+            400,
+            {"variable": spec.name},
+        )
 
     if spec.type is VariableType.SECONDS:
         return _bounded(entry, spec, value, 1, 24 * 3600, "seconds")

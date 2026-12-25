@@ -265,7 +265,7 @@ default route.
 | GET | `/runs` | History, most recent first, as a `RunSummary` per run: what it was, when, who launched it, the inventory commit and collection it ran with, and how it ended. What a run **did** is on the run's own record, because a record carries a duration per task and fifty of them in a list was six hundred kilobytes. See [D47](decisions.md#d47) |
 | GET | `/runs/{id}` | Status, inventory commit, the variables it was launched with, per host result, command line used, and `followups`, true while what listens for the end of the run is still acting on it (a deployment run forgetting how it created its guests, see [D50](decisions.md#d50)) |
 | GET | `/runs/{id}/events` | Server sent events, one per Ansible task event, each host result carrying the seconds it took |
-| GET | `/runs/{id}/log` | Full log, for download |
+| GET | `/runs/{id}/log` | What Ansible has printed so far, for download, whole once the run has ended |
 | POST | `/runs/{id}/cancel` | Best effort, and honest that a cancelled convergence leaves a partial state |
 
 `GET /playbooks` answers on a machine where nothing can run. A node with no
@@ -329,6 +329,11 @@ serving the request, comes back as `400 invalid_variable` with the machines that
 would be accepted. The eviction is delegated to a surviving member, so the node
 driving the run cannot be its subject. The UI turns the same type into a list
 rather than a text field.
+
+A variable of type `boolean` takes `true` or `false`, or one of the words
+Ansible reads as one, `yes` and `no` among them. Anything else is
+`400 invalid_variable`, since two of these switches decide whether a machine
+reboots.
 
 The response carries the playbook's preview quality (`full`, `partial`, `none`)
 so the UI can refuse to present a partial check as a guarantee.

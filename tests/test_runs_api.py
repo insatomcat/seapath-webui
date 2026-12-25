@@ -14,6 +14,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.runs import fake
+from app.runs.models import RunRecord, RunState
 from tests.conftest import cookie_names
 from tests.fakes import write_fake_collection
 
@@ -296,6 +297,63 @@ def test_the_verdict_carries_where_the_time_went(
     # a verdict without them hid the link on every finished run.
     assert record["progress"]["durations"]
     assert verdict["durations"] == record["progress"]["durations"]
+
+
+def test_a_playbook_launched_under_its_former_name_answers_with_its_run(
+    signed_in: TestClient,
+) -> None:
+    # What a page relaunching a run recorded before the rename sends.
+    launched = signed_in.post(
+        "/api/v1/runs", json={"playbook": "seapath_setup_deploy_seapath_alloc"}
+    )
+
+    assert launched.status_code == 202, launched.text
+    assert launched.json()["preview"] in ("full", "partial", "none")
+    record = wait_for(signed_in, launched.json()["run_id"])
+    assert record["playbook_id"] == "seapath_setup_seapath_alloc"
+
+
+def test_the_stream_ends_with_every_event_of_a_run_that_ends_under_it(
+    signed_in: TestClient, monkeypatch
+) -> None:
+    runs = signed_in.app.state.run_service
+    store = runs._store
+    record = RunRecord(
+        id="20261010T000000",
+        playbook="seapath.ansible.seapath_setup_main",
+        playbook_id="seapath_setup_main",
+        state=RunState.RUNNING,
+        launched_by="alice",
+    )
+    store.create(record)
+    store.append_event(record.id, {"kind": "task", "task": "the first"})
+    read = store.events
+
+    def ended_meanwhile(run_id: str, offset: int = 0):
+        found = list(read(run_id, offset))
+        if not record.finished:
+            # The run ends right after the stream has read its events.
+            store.append_event(run_id, {"kind": "task", "task": "the last"})
+            record.state = RunState.SUCCESS
+            store.save(record)
+        return iter(found)
+
+    monkeypatch.setattr(store, "events", ended_meanwhile)
+
+    with signed_in.stream("GET", f"/api/v1/runs/{record.id}/events") as response:
+        body = "".join(response.iter_text())
+
+    payloads = [
+        json.loads(line[len("data: ") :])
+        for line in body.splitlines()
+        if line.startswith("data: ")
+    ]
+    assert [payload.get("task") for payload in payloads] == [
+        "the first",
+        "the last",
+        None,
+    ]
+    assert payloads[-1]["state"] == "success"
 
 
 def test_the_stream_is_resumable_by_index(signed_in: TestClient) -> None:

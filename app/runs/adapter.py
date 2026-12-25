@@ -363,6 +363,15 @@ class AnsibleRunnerAdapter:
             )
 
         def handle_event(event: dict) -> bool:
+            # The log as Ansible prints it, a piece of it on each event. Runner
+            # keeps the same text in a file of its own, which is there to read
+            # only once it returns, and it does not return from a run whose
+            # machine reboots. A `verbose` event is a line outside any task,
+            # and an empty one is a line too. The terminal Ansible is given ends
+            # its lines with a carriage return.
+            text = (event.get("stdout") or "").replace("\r\n", "\n")
+            if text or event.get("event") == "verbose":
+                on_output(text + "\n")
             on_event(event)
             return True
 
@@ -373,7 +382,6 @@ class AnsibleRunnerAdapter:
             quiet=True,
         )
 
-        on_output(runner.stdout.read() if runner.stdout else "")
         return RunOutcome(
             return_code=runner.rc,
             cancelled=runner.status == "canceled",

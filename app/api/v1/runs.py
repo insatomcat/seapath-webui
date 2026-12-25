@@ -145,7 +145,9 @@ def launch(
         root_passwords=payload.root_passwords,
         queue=payload.queue,
     )
-    entry = next(item for item in service.entries() if item.id == payload.playbook)
+    # By the id the run was recorded under: a playbook asked for by the name it
+    # had before upstream renamed it runs under its current one.
+    entry = next(item for item in service.entries() if item.id == record.playbook_id)
     # Carried back so the UI can refuse to present a partial check as a
     # guarantee.
     position = None
@@ -265,11 +267,14 @@ async def events(
     async def stream():
         index = offset
         while True:
+            # Before the events. A run writes its last event and then its final
+            # state, so the events read after a record that says finished are
+            # all of them.
+            record = service.get(run_id)
             for event in service.events(run_id, index):
                 yield f"id: {index}\ndata: {json.dumps(event)}\n\n"
                 index += 1
 
-            record = service.get(run_id)
             if record is not None and record.finished:
                 # The last thing a client receives is the verdict, so a browser
                 # that missed the state change still learns how it ended.

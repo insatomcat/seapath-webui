@@ -132,6 +132,56 @@ def test_the_summaries_a_browser_receives_carry_no_task_payload(
     )
 
 
+def test_the_log_is_written_while_the_run_goes(request_for: RunRequest) -> None:
+    log: list[str] = []
+    at_the_recap: list[str] = []
+
+    def on_event(event: dict) -> None:
+        if event.get("event") == "playbook_on_stats":
+            at_the_recap.append("".join(log))
+
+    AnsibleRunnerAdapter().execute(
+        request_for,
+        on_event=on_event,
+        on_output=log.append,
+        should_cancel=lambda: False,
+    )
+
+    # A run whose machine reboots never comes back here, and what it printed
+    # until then is the log an operator opens to find out why.
+    assert "TASK [Report something]" in at_the_recap[0]
+    assert "TASK [Report a change]" in at_the_recap[0]
+    # And it is the log Ansible printed, each line of it once.
+    (printed,) = request_for.private_data_dir.glob("artifacts/*/stdout")
+    assert "".join(log) == printed.read_text()
+
+
+def test_what_ansible_says_before_any_task_reaches_the_log(tmp_path: Path) -> None:
+    directory = tmp_path / "run"
+    (directory / "project").mkdir(parents=True)
+    inventory = directory / "inventory.yaml"
+    inventory.write_text(_INVENTORY)
+    log: list[str] = []
+
+    outcome = AnsibleRunnerAdapter().execute(
+        RunRequest(
+            run_id="integration",
+            playbook="absent.yaml",
+            inventory_file=inventory,
+            private_data_dir=directory,
+            collections_path=tmp_path / "collections",
+            private_key_file=tmp_path / "key",
+            known_hosts_file=tmp_path / "known_hosts",
+        ),
+        on_event=lambda _: None,
+        on_output=log.append,
+        should_cancel=lambda: False,
+    )
+
+    assert outcome.return_code != 0
+    assert "absent.yaml could not be found" in "".join(log)
+
+
 def test_a_failing_task_is_reported_with_its_reason(tmp_path: Path) -> None:
     directory = tmp_path / "run"
     (directory / "project").mkdir(parents=True)

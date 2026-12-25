@@ -947,6 +947,20 @@ def test_a_run_still_going_or_holding_the_lock_is_never_deleted(tmp_path) -> Non
     ]
 
 
+def test_a_run_waiting_in_the_queue_is_never_deleted(tmp_path) -> None:
+    store = RunStore(tmp_path / "runs", kept=1)
+    store.create(_ended("20261010T000000", RunState.QUEUED))
+    store.create(_ended("20261010T010000"))
+
+    store.create(_ended("20261010T020000"))
+
+    # Its staged tree is what it will play when its turn comes.
+    assert [record.id for record in store.list()] == [
+        "20261010T020000",
+        "20261010T000000",
+    ]
+
+
 def test_a_start_gives_back_what_a_lower_bound_no_longer_keeps(tmp_path) -> None:
     for hour in range(4):
         RunStore(tmp_path / "runs").create(_ended(f"20261010T0{hour}0000"))
@@ -1015,6 +1029,57 @@ def test_an_undeclared_variable_is_refused(store, inventory, trust, tmp_path) ->
         )
 
     assert failure.value.code == "unknown_variable"
+
+
+@pytest.mark.parametrize(
+    ("sent", "played"),
+    [
+        (True, True),
+        (False, False),
+        ("true", True),
+        ("Yes", True),
+        ("on", True),
+        ("1", True),
+        (1, True),
+        ("false", False),
+        ("no", False),
+        ("Off", False),
+        ("0", False),
+        (0, False),
+    ],
+)
+def test_a_switch_is_read_as_ansible_reads_the_word(
+    store, inventory, trust, tmp_path, sent, played
+) -> None:
+    adapter = fake.FakeRunAdapter()
+    service = build(store, inventory, trust, adapter, tmp_path)
+
+    record = service.launch(
+        "seapath_setup_main", "alice", variables={"skip_reboot_setup": sent}
+    )
+    wait_for(service, record.id)
+
+    assert record.variables == {"skip_reboot_setup": played}
+    assert adapter.requests[0].extra_vars["skip_reboot_setup"] is played
+
+
+@pytest.mark.parametrize("sent", ["maybe", "", 2, None, [], {"skip": True}])
+def test_a_switch_that_is_neither_is_refused(
+    store, inventory, trust, tmp_path, sent
+) -> None:
+    service = build(store, inventory, trust, fake.FakeRunAdapter(), tmp_path)
+
+    with pytest.raises(ApiError) as refused:
+        service.launch(
+            "seapath_setup_main", "alice", variables={"skip_reboot_setup": sent}
+        )
+
+    # Read either way it decides whether a hypervisor reboots, so it is asked
+    # again rather than guessed.
+    assert refused.value.code == "invalid_variable"
+    assert refused.value.status_code == 400
+    assert "skip_reboot_setup" in refused.value.message
+    assert store.list() == []
 
 
 def test_a_required_variable_must_be_supplied(

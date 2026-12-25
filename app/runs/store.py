@@ -98,6 +98,10 @@ class RunStore:
         self._root = Path(root)
         # How many runs the node keeps, the newest. 0 keeps every one. See D75.
         self._kept = kept
+        # The records a full disk refused, as they are now. The file still says
+        # what it said before, a run going most often, and is answered from
+        # here until a write goes through.
+        self._unwritten: dict[str, RunRecord] = {}
 
     @property
     def root(self) -> Path:
@@ -142,10 +146,19 @@ class RunStore:
     def save(self, record: RunRecord) -> None:
         path = self.directory(record.id) / _RECORD
         temporary = path.with_suffix(".json.tmp")
-        temporary.write_text(record.model_dump_json(indent=2))
-        os.replace(temporary, path)
+        try:
+            temporary.write_text(record.model_dump_json(indent=2))
+            os.replace(temporary, path)
+        except OSError:
+            self._unwritten[record.id] = record.model_copy(deep=True)
+            temporary.unlink(missing_ok=True)
+            raise
+        self._unwritten.pop(record.id, None)
 
     def load(self, run_id: str) -> RunRecord | None:
+        unwritten = self._unwritten.get(run_id)
+        if unwritten is not None:
+            return unwritten.model_copy(deep=True)
         try:
             return RunRecord.model_validate_json(
                 (self.directory(run_id) / _RECORD).read_text()
@@ -247,8 +260,14 @@ class RunStore:
                 f"{self.lock_description()} is already going. Two operators "
                 "must not converge the same machines at once."
             ) from None
-        with os.fdopen(descriptor, "w") as handle:
-            handle.write(f"{run_id}\n{description or f'Run {run_id}'}\n")
+        try:
+            with os.fdopen(descriptor, "w") as handle:
+                handle.write(f"{run_id}\n{description or f'Run {run_id}'}\n")
+        except OSError:
+            # Taken by nobody, since the caller is told it was not, and nothing
+            # would ever give it back.
+            path.unlink(missing_ok=True)
+            raise
 
     def release(self, run_id: str) -> None:
         if self._lock_holder() in (run_id, None):
@@ -378,8 +397,9 @@ class RunStore:
         held a large archive holds that archive too: on a bench launching
         thirty runs a day the history was most of what filled `/`.
 
-        The run holding the lock and a run still going are never deleted,
-        whatever their age: their directory is what the process is writing.
+        The run holding the lock, a run still going and one waiting in the
+        queue are never deleted, whatever their age: the directory is what the
+        process is writing, or what it will play when the turn comes.
         """
         if self._kept <= 0 or not self._root.is_dir():
             return []
@@ -393,16 +413,14 @@ class RunStore:
             if name == holder:
                 continue
             record = self.load(name)
-            if record is not None and record.state in (
-                RunState.PENDING,
-                RunState.RUNNING,
-            ):
+            if record is not None and not record.finished:
                 continue
             try:
                 shutil.rmtree(self.directory(name))
             except OSError as error:
                 logger.warning("Run %s could not be deleted: %s", name, error)
                 continue
+            self._unwritten.pop(name, None)
             removed.append(name)
         if removed:
             logger.info(
