@@ -24,6 +24,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import Scope
 
 from app import __version__
@@ -229,7 +230,12 @@ def _topbar(request: Request, session: Session) -> dict[str, str]:
 def install(app: FastAPI) -> None:
     app.mount(
         "/static",
-        _StampedStatics(directory=str(_STATIC)),
+        # The assets alone, which are the same for everybody. The size of a
+        # compressed answer tells what it holds to whoever can choose a part of
+        # it and watch it cross, and the event streams must not wait for enough
+        # to compress. Level 6 is within one percent of the best there is, for
+        # half its time.
+        GZipMiddleware(_StampedStatics(directory=str(_STATIC)), compresslevel=6),
         name="static",
     )
 

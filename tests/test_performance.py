@@ -11,6 +11,7 @@ Nothing here measures a time: each test counts the work, or says where it ran.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import os
 import threading
 import time
@@ -27,6 +28,7 @@ from app.runs import store as store_module
 from app.runs.install import CollectionInstaller
 from app.runs.models import RunRecord, RunState
 from app.runs.store import RunStore
+from app.ui.routes import stamp
 from tests.fakes import build_collection_archive
 from tests.test_containers import CLUSTER, _import
 from tests.test_deliveries import _build, _stage
@@ -269,3 +271,39 @@ def test_an_artefact_is_written_off_the_loop(
 
     assert response.json()["size"] == 200_000
     assert called == {"replace": False}
+
+
+# What crosses the network
+
+
+@pytest.mark.parametrize("name", ["style.css", "runs.js", "vendor/xterm.js"])
+def test_an_asset_crosses_compressed(client: TestClient, name: str) -> None:
+    whole = (Path("app/ui/static") / name).read_bytes()
+
+    with client.stream("GET", f"/static/{name}?v={stamp(name)}") as response:
+        crossed = b"".join(response.iter_raw())
+
+    assert response.headers["content-encoding"] == "gzip"
+    assert "accept-encoding" in response.headers["vary"].lower()
+    assert "immutable" in response.headers["cache-control"]
+    assert gzip.decompress(crossed) == whole
+    assert len(crossed) < len(whole) / 2
+
+
+def test_an_asset_crosses_as_it_is_where_compression_is_not_accepted(
+    client: TestClient,
+) -> None:
+    whole = Path("app/ui/static/runs.js").read_bytes()
+
+    response = client.get("/static/runs.js", headers={"Accept-Encoding": "identity"})
+
+    assert "content-encoding" not in response.headers
+    assert response.content == whole
+
+
+def test_an_answer_of_the_api_is_not_compressed(signed_in: TestClient) -> None:
+    """Its size would tell what it holds, where part of it can be chosen."""
+    response = signed_in.get("/api/v1/openapi.json")
+
+    assert len(response.content) > 10_000
+    assert "content-encoding" not in response.headers
