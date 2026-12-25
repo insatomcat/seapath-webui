@@ -114,7 +114,7 @@ class Cluster:
             this_host=this_host, inventory=SimpleNamespace(hosts=declared)
         )
         return PeerRuns(
-            inventory=SimpleNamespace(state=lambda: state),
+            inventory=SimpleNamespace(desired=lambda: state),
             remote=self,
             keys=SimpleNamespace(
                 private_key_file=self.tmp_path / "self_key",

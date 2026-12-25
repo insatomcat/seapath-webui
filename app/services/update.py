@@ -262,7 +262,7 @@ class UpdateService:
                 400,
             )
 
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             raise PinRefused("There is no inventory yet on this node.", "no_inventory")
         targets = self._pinnable()
@@ -301,7 +301,7 @@ class UpdateService:
         made about an exact image, and a tag written over it would undo it
         silently.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return {}
         found: dict[str, str] = {}
@@ -341,7 +341,7 @@ class UpdateService:
         return self._this_node_variable(IMAGE_VARIABLE)
 
     def _this_node_variable(self, name: str) -> str | None:
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None or state.this_host is None:
             return None
         node = state.inventory.hosts.get(state.this_host)

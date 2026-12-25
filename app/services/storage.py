@@ -62,7 +62,7 @@ class StorageService:
         first exposition that carries the health is the one to read. Which node
         that was is on the page, since it moves when the manager fails over.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return CephCluster(error=_NO_INVENTORY, inventory_commit=state.commit)
 

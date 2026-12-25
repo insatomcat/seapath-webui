@@ -56,7 +56,7 @@ from app.console.adapter import (
 )
 from app.core.auth import Role
 from app.inventory.model import Inventory, Mode
-from app.inventory.service import InventoryState
+from app.inventory.service import Desired
 from app.trust import known_hosts
 
 logger = logging.getLogger(__name__)
@@ -208,7 +208,7 @@ class ConsoleService:
         private_key_file: Path,
         known_hosts_file: Path,
         hostname: str = "",
-        inventory: Callable[[], InventoryState] | None = None,
+        inventory: Callable[[], Desired] | None = None,
         extra_key_files: Callable[[], tuple[Path, ...]] = tuple,
         locate: Callable[[str], str | None] | None = None,
         enabled: bool = True,

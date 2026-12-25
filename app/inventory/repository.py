@@ -159,6 +159,8 @@ class InventoryRepository:
     def __init__(self, path: Path) -> None:
         self._path = Path(path)
         self._writer = threading.RLock()
+        # What `messages` found, by subject, and the commit it was read at.
+        self._messages: dict[str, tuple[str, list[tuple[str, str]]]] = {}
 
     @contextmanager
     def writing(self) -> Iterator[None]:
@@ -414,7 +416,22 @@ class InventoryRepository:
         Newest first, as (hash, message). For the few acts of this service
         that leave something in a commit body to be read back later, which
         `history` does not carry since it keeps the subject only.
+
+        The whole history is searched for it and the list of guests asks at
+        every reading, so the answer is kept until another commit is served.
         """
+        # Read before the history. A commit landing in between is then kept
+        # under the older one, and searched for again at the next reading.
+        head = self.head()
+        kept = self._messages.get(subject_prefix)
+        if kept is not None and head is not None and kept[0] == head:
+            return list(kept[1])
+        found = self._search_messages(subject_prefix)
+        if head is not None and found is not None:
+            self._messages[subject_prefix] = (head, found)
+        return list(found or [])
+
+    def _search_messages(self, subject_prefix: str) -> list[tuple[str, str]] | None:
         try:
             output = self._git(
                 "log",
@@ -423,7 +440,7 @@ class InventoryRepository:
                 "--pretty=format:%H%x1f%B%x1e",
             )
         except RepositoryError:
-            return []
+            return None
         found: list[tuple[str, str]] = []
         for record in output.split("\x1e"):
             if "\x1f" not in record:

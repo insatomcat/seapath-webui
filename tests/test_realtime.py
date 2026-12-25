@@ -19,7 +19,7 @@ import pytest
 from app.hosts.fake import FakeHostReader
 from app.hosts.models import CpuReading, HugepagePool, NicIrqPin, RealtimeReading
 from app.inventory.model import Inventory, Mode, NodeConfig
-from app.inventory.service import InventoryState
+from app.inventory.service import Desired
 from app.services.realtime import Kind, RealtimeService, Status
 
 
@@ -32,7 +32,7 @@ class _Inventory:
         this_host: str | None = "node1",
         extra: dict[str, Any] | None = None,
     ) -> None:
-        self._state = InventoryState(
+        self._state = Desired(
             inventory=(
                 Inventory(
                     mode=Mode.STANDALONE,
@@ -52,7 +52,7 @@ class _Inventory:
             this_host=this_host,
         )
 
-    def state(self) -> InventoryState:
+    def desired(self) -> Desired:
         return self._state
 
 
@@ -372,7 +372,7 @@ class _Cluster:
     """Three hypervisors, declaring three different isolations."""
 
     def __init__(self, this_host: str | None = "node1") -> None:
-        self._state = InventoryState(
+        self._state = Desired(
             inventory=Inventory(
                 mode=Mode.CLUSTER,
                 hosts={
@@ -397,7 +397,7 @@ class _Cluster:
             this_host=this_host,
         )
 
-    def state(self) -> InventoryState:
+    def desired(self) -> Desired:
         return self._state
 
 

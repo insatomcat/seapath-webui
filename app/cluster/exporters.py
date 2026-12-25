@@ -174,7 +174,7 @@ class Exposition:
         self,
         host: str,
         address: str,
-        series: dict[str, list[metrics.Sample]] | None = None,
+        series: metrics.Series | None = None,
         error: str = "",
         read_at: float = 0.0,
     ) -> None:
@@ -303,13 +303,13 @@ def _read(
 
 
 def value(
-    series: dict[str, list[metrics.Sample]], name: str, default: float | None = None
+    series: metrics.Series, name: str, default: float | None = None
 ) -> float | None:
     """The value of a family with a single sample, when it published one."""
     samples = series.get(name, [])
     return samples[0].value if samples else default
 
 
-def total(series: dict[str, list[metrics.Sample]], name: str) -> float:
+def total(series: metrics.Series, name: str) -> float:
     """Every sample of a family, added up."""
     return sum(sample.value for sample in series.get(name, []))

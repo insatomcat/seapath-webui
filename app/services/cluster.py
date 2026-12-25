@@ -72,7 +72,7 @@ class ClusterService:
         reached is itself a finding: a page that only ever spoke to one node
         would report a healthy cluster while two thirds of it was unreachable.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return PacemakerCluster(error=_NO_INVENTORY, inventory_commit=state.commit)
 
@@ -138,7 +138,7 @@ class ClusterService:
         placement, which is the ordinary case for a fencing device and for a
         guest somebody deployed by hand.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return ""
         guest = state.inventory.guests.get(resource)

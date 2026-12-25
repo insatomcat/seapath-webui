@@ -174,7 +174,10 @@ ExecStartPre=/usr/bin/chmod 0700 /etc/seapath/webui
 # Ansible role. Never a hardcoded value, and the exact opposite of the rtperfui
 # quadlet: this service must never compete with a real time guest.
 CPUAffinity=0-1
-CPUQuota=50%
+# One CPU at most. A page is a short burst of work, and at half a CPU it spends
+# as long stopped as running. Nice lets the machine's own services go first on
+# the housekeeping CPUs they share with this one.
+CPUQuota=100%
 Nice=5
 
 [Install]

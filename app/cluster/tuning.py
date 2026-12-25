@@ -71,11 +71,11 @@ _NIC_IRQ_INFO = "seapath_alloc_irq_info"
 _UNAME = "node_uname_info"
 
 
-def published(series: dict[str, list[metrics.Sample]]) -> bool:
+def published(series: metrics.Series) -> bool:
     return bool(series.get(PUBLISHED))
 
 
-def kernel(series: dict[str, list[metrics.Sample]]) -> tuple[str, str]:
+def kernel(series: metrics.Series) -> tuple[str, str]:
     """The release and the preemption model, from `node_uname_info`.
 
     Read from node_exporter rather than from the seapath-alloc block: it is
@@ -97,7 +97,7 @@ def preemption(version: str) -> str:
     return "" if not version else "none"
 
 
-def read(series: dict[str, list[metrics.Sample]]) -> tuple[RealtimeReading | None, str]:
+def read(series: metrics.Series) -> tuple[RealtimeReading | None, str]:
     """The tuning this node published, and the command line it booted with.
 
     Returns `(None, "")` when the node publishes no `seapath_rt_*` block at
@@ -143,12 +143,12 @@ def read(series: dict[str, list[metrics.Sample]]) -> tuple[RealtimeReading | Non
     )
 
 
-def _labels(series: dict, name: str) -> dict[str, str]:
+def _labels(series: metrics.Series, name: str) -> dict[str, str]:
     samples = series.get(name, [])
     return samples[0].labels if samples else {}
 
 
-def _optional_int(series: dict, name: str) -> int | None:
+def _optional_int(series: metrics.Series, name: str) -> int | None:
     """The gauge, or None when the node did not publish it.
 
     None rather than a default, because the exporter omits what it could not
@@ -163,7 +163,7 @@ def _optional_int(series: dict, name: str) -> int | None:
         return None
 
 
-def _optional_flag(series: dict, name: str) -> bool | None:
+def _optional_flag(series: metrics.Series, name: str) -> bool | None:
     value = _optional_int(series, name)
     return None if value is None else bool(value)
 
@@ -177,7 +177,7 @@ def _optional_bool(raw: str | None) -> bool | None:
     return None
 
 
-def _hugepages(series: dict) -> list[HugepagePool]:
+def _hugepages(series: metrics.Series) -> list[HugepagePool]:
     """The pools, machine wide and per NUMA node, paired with their free count.
 
     Two families rather than one because a free count is a gauge that moves
@@ -210,7 +210,7 @@ def _hugepages(series: dict) -> list[HugepagePool]:
     return pools
 
 
-def _irqs(series: dict) -> list[IrqOnIsolatedCpu]:
+def _irqs(series: metrics.Series) -> list[IrqOnIsolatedCpu]:
     """The interrupts the exporter named, which may be fewer than it counted.
 
     A machine that keeps nothing off its isolated cores has every interrupt on
@@ -233,7 +233,7 @@ def _irqs(series: dict) -> list[IrqOnIsolatedCpu]:
     return found
 
 
-def _nic_irqs(series: dict) -> list[NicIrqPin]:
+def _nic_irqs(series: metrics.Series) -> list[NicIrqPin]:
     """Which NIC interrupts the allocator found on an isolated CPU.
 
     One series per interface and per CPU group, so a multi queue NIC whose

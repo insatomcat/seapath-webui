@@ -365,7 +365,7 @@ def _inventory(hosts: dict[str, str]) -> SimpleNamespace:
         this_host=next(iter(hosts), None),
         commit="abc123",
     )
-    return SimpleNamespace(state=lambda: state)
+    return SimpleNamespace(desired=lambda: state)
 
 
 def _service(hosts: dict[str, str]) -> UsageService:
@@ -434,7 +434,7 @@ def test_each_workload_exporter_is_timed_when_it_answered() -> None:
 
 def test_an_inventory_that_is_not_there_is_said() -> None:
     inventory = SimpleNamespace(
-        state=lambda: SimpleNamespace(inventory=None, commit=None, this_host=None)
+        desired=lambda: SimpleNamespace(inventory=None, commit=None, this_host=None)
     )
     service = UsageService(
         inventory=inventory,  # type: ignore[arg-type]

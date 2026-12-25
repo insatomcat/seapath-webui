@@ -23,6 +23,7 @@ import threading
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from cryptography import x509
@@ -43,6 +44,8 @@ from app.cluster.trust import (
     TrustRefused,
 )
 from app.hosts.remote import FakeRemoteRunner
+from app.inventory.parser import parse
+from app.main import _proxied
 from app.runs.service import RunPaths
 
 EXPOSITION = "node_boot_time_seconds 1\n"
@@ -188,6 +191,35 @@ def test_a_cluster_is_migrated_one_machine_at_a_time() -> None:
         "https://10.0.0.1:9464/metrics/node",
         "http://10.0.0.2:9100/metrics",
     ]
+
+
+def test_the_machines_behind_a_proxy_follow_the_inventory() -> None:
+    """The addresses are kept between two scrapes, and a commit replaces them."""
+    document = """
+all:
+  hosts:
+    node1:
+      ansible_host: 10.0.0.1
+      deploy_metrics_proxy_enabled: true
+    node2:
+      ansible_host: 10.0.0.2
+"""
+    enabled = "deploy_metrics_proxy_enabled: true"
+    texts = [document]
+    inventory = SimpleNamespace(
+        raw=lambda: texts[-1],
+        desired=lambda: SimpleNamespace(inventory=parse(texts[-1])),
+    )
+    proxied = _proxied(inventory)  # type: ignore[arg-type]
+
+    assert proxied("10.0.0.1") is True
+    assert proxied("10.0.0.2") is False
+
+    texts.append(document.replace("10.0.0.2", "10.0.0.2\n      " + enabled))
+    assert proxied("10.0.0.2") is True
+
+    texts.append(document.replace(enabled, "deploy_metrics_proxy_enabled: false"))
+    assert proxied("10.0.0.1") is False
 
 
 def test_each_exporter_is_asked_on_its_own_path() -> None:

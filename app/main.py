@@ -169,16 +169,23 @@ def _proxied(inventory: InventoryService) -> Callable[[str], bool]:
     exporters directly has to keep being read that way. Read at each scrape,
     so turning the variable on and applying the playbook takes effect on the
     next page rather than on the next restart.
+
+    The addresses are kept until the text changes. The Usage recorder asks for
+    three exporters of every machine every few seconds.
     """
+    kept: tuple[str, frozenset[str]] | None = None
 
     def proxied(address: str) -> bool:
-        state = inventory.state()
-        if state.inventory is None:
-            return False
-        return any(
-            node.ansible_host == address and metrics_proxy_enabled(node)
-            for node in state.inventory.hosts.values()
-        )
+        nonlocal kept
+        document = inventory.raw()
+        if kept is None or kept[0] != document:
+            declared = inventory.desired().inventory
+            kept = document, frozenset(
+                node.ansible_host
+                for node in (declared.hosts.values() if declared else ())
+                if node.ansible_host and metrics_proxy_enabled(node)
+            )
+        return address in kept[1]
 
     return proxied
 
@@ -409,7 +416,7 @@ def create_app(
         known_hosts_file=settings.known_hosts_file,
         extra_key_files=_site_keys(settings),
         hostname=hostname,
-        inventory=app.state.inventory_service.state,
+        inventory=app.state.inventory_service.desired,
         # Where a guest runs, read when a serial console of a standalone guest
         # or a graphic console is asked for. Looked up through the state
         # because the VM service is built further down, on top of the cluster

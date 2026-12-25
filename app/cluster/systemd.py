@@ -64,9 +64,7 @@ def reporting(exposition: Exposition) -> bool:
     return exposition.has(_STATE)
 
 
-def read(
-    series: dict[str, list[metrics.Sample]], units: set[str]
-) -> dict[str, UnitState]:
+def read(series: metrics.Series, units: set[str]) -> dict[str, UnitState]:
     """The state of each named unit, keyed by unit name.
 
     A unit the exposition does not carry is absent from the answer rather than

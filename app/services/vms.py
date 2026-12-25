@@ -59,7 +59,7 @@ from app.inventory.model import (
 )
 from app.inventory.references import Reference, Where, in_folder
 from app.inventory.repository import Commit
-from app.inventory.service import InventoryService, InventoryState, RefusedFile
+from app.inventory.service import Desired, InventoryService, RefusedFile
 from app.services.cluster import ClusterService
 
 logger = logging.getLogger(__name__)
@@ -526,6 +526,8 @@ class VmService:
         # See `_domains`. Requests are served on several threads.
         self._disks: dict[tuple[str, str], list[LibvirtDisk]] = {}
         self._disks_lock = threading.Lock()
+        # What `_own_entries` found, and the text it was read from.
+        self._entries: tuple[str, dict[str, dict[str, Any]]] | None = None
 
     def known(self) -> set[str]:
         """The guests this node can act on.
@@ -574,7 +576,7 @@ class VmService:
         playbook that creates it, the module that starts it, the options its
         entry may carry, and whether it has an RBD image to hold metadata.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return Mode.STANDALONE
         return state.inventory.deployment_of(guest)
@@ -693,7 +695,7 @@ class VmService:
                 "it and removes its Pacemaker resource, and leaves the disk this "
                 "would delete."
             )
-        state = self._inventory.state()
+        state = self._inventory.desired()
         beside = sorted(
             other
             for other, entry in (
@@ -801,7 +803,7 @@ class VmService:
         hands the profile to `vm_manager` at creation only, and the one it
         runs with is `_seapath_alloc` in the metadata of its image.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None or name not in state.inventory.guests:
             raise UnknownGuest(
                 f"No guest called {name!r} is declared in this inventory."
@@ -919,6 +921,20 @@ class VmService:
                 found.append(source)
         return found
 
+    def _own_entries(self) -> dict[str, dict[str, Any]]:
+        """`guest_entries` of the inventory, kept until its text changes.
+
+        That parser keeps the position of everything it reads, and is the
+        slowest thing the list of guests does. For reading only: every caller
+        is handed the same structure.
+        """
+        document = self._inventory.raw()
+        kept = self._entries
+        if kept is None or kept[0] != document:
+            kept = (document, guest_entries(document))
+            self._entries = kept
+        return kept[1]
+
     def _recorded_sources(self) -> dict[str, list[SourceFile]]:
         """What the newest forgetting commit of each guest says it was created from."""
         recorded: dict[str, list[SourceFile]] = {}
@@ -970,7 +986,7 @@ class VmService:
         than a typo caught there: `preferred_host: nod2` is a guest Pacemaker
         places nowhere, reported as a constraint nobody can read.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         machines = state.inventory.placement_hosts() if state.inventory else []
         guests = set(state.inventory.guests) if state.inventory else set()
         # The guest's own deployment decides which variables mean anything,
@@ -1064,7 +1080,7 @@ class VmService:
             _check_profile(profile)
 
     def guests(self) -> GuestsView:
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return GuestsView(note=_NO_INVENTORY, inventory_commit=state.commit)
 
@@ -1089,7 +1105,7 @@ class VmService:
 
         named = self._inventory.references()
         files = self._files_by_host(named)
-        entries = guest_entries(self._inventory.raw())
+        entries = self._own_entries()
         # A file still named by any entry, the guest's own included, is one a
         # creation may read, so it is never offered for deletion.
         in_use = {
@@ -1185,7 +1201,7 @@ class VmService:
             view.note = _NO_GUESTS
         return view
 
-    def _domains(self, state: InventoryState) -> dict[str, LibvirtDomain]:
+    def _domains(self, state: Desired) -> dict[str, LibvirtDomain]:
         """What libvirt reports, by domain name, across every machine.
 
         Asked of every machine the inventory declares rather than of the
@@ -1249,7 +1265,7 @@ class VmService:
         it has nothing to say here. Asked on its own request, since it is one
         `rbd` per guest, and the page draws the table without waiting for it.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         view = DisplaysView()
         if state.inventory is None or self._rbd is None:
             return view

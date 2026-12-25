@@ -42,10 +42,10 @@ from tests.conftest import sign_in
 class _NoInventory:
     """An inventory service on a machine where nothing has been written."""
 
-    def state(self):
-        from app.inventory.service import InventoryState
+    def desired(self):
+        from app.inventory.service import Desired
 
-        return InventoryState(inventory=None, commit=None)
+        return Desired(inventory=None, commit=None)
 
 
 def _paths() -> RunPaths:

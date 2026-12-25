@@ -96,7 +96,7 @@ class ClockReading(BaseModel):
         )
 
 
-def read(series: dict[str, list[metrics.Sample]]) -> ClockReading:
+def read(series: metrics.Series) -> ClockReading:
     units = systemd.read(series, {TIMEMASTER, PTPSTATUS})
     sync = _value(series, _SYNC)
     return ClockReading(
@@ -110,7 +110,7 @@ def read(series: dict[str, list[metrics.Sample]]) -> ClockReading:
     )
 
 
-def _ptp(series: dict[str, list[metrics.Sample]]) -> PtpReading | None:
+def _ptp(series: metrics.Series) -> PtpReading | None:
     samples = series.get(PTP_PUBLISHED, [])
     if not samples:
         return None
@@ -130,7 +130,7 @@ def _ptp(series: dict[str, list[metrics.Sample]]) -> PtpReading | None:
     )
 
 
-def _value(series: dict[str, list[metrics.Sample]], name: str) -> float | None:
+def _value(series: metrics.Series, name: str) -> float | None:
     samples = series.get(name, [])
     return samples[0].value if samples else None
 

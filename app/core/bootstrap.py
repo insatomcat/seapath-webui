@@ -76,7 +76,7 @@ def declared_address(inventory: InventoryService) -> str | None:
     the default route is then all there is to go by.
     """
     try:
-        state = inventory.state()
+        state = inventory.desired()
     except Exception as error:  # pragma: no cover - defensive
         logger.error("Could not read this node's inventory entry: %s", error)
         return None

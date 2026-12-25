@@ -357,7 +357,7 @@ class PacemakerReader:
         )
 
 
-def _nodes(series: dict[str, list[metrics.Sample]]) -> list[PacemakerNode]:
+def _nodes(series: metrics.Series) -> list[PacemakerNode]:
     found: dict[str, PacemakerNode] = {}
     for sample in series.get(_NODES, []):
         name = sample.labels.get("node", "")
@@ -400,7 +400,7 @@ def _nodes(series: dict[str, list[metrics.Sample]]) -> list[PacemakerNode]:
     return sorted(found.values(), key=lambda node: node.name)
 
 
-def _resources(series: dict[str, list[metrics.Sample]]) -> list[PacemakerResource]:
+def _resources(series: metrics.Series) -> list[PacemakerResource]:
     """Every resource instance, keyed by the resource and the node holding it.
 
     Keyed by the pair rather than by the resource alone: a clone runs on every
@@ -454,7 +454,7 @@ def _by_pair(samples: list[metrics.Sample]) -> dict[tuple[str, str], float]:
     }
 
 
-def _constraints(series: dict[str, list[metrics.Sample]]) -> list[LocationConstraint]:
+def _constraints(series: metrics.Series) -> list[LocationConstraint]:
     return sorted(
         (
             LocationConstraint(
@@ -482,7 +482,7 @@ def _score(raw: float) -> str:
     return str(int(raw))
 
 
-def _corosync(series: dict[str, list[metrics.Sample]]) -> Corosync:
+def _corosync(series: metrics.Series) -> Corosync:
     votes = {
         sample.labels.get("type", ""): int(sample.value)
         for sample in series.get(_VOTES, [])
@@ -499,7 +499,7 @@ def _corosync(series: dict[str, list[metrics.Sample]]) -> Corosync:
     )
 
 
-def _sbd(series: dict[str, list[metrics.Sample]]) -> list[SbdDevice]:
+def _sbd(series: metrics.Series) -> list[SbdDevice]:
     found: dict[str, SbdDevice] = {}
     for sample in series.get(_SBD_DEVICES, []):
         device = sample.labels.get("device", "")
@@ -512,7 +512,7 @@ def _sbd(series: dict[str, list[metrics.Sample]]) -> list[SbdDevice]:
     return sorted(found.values(), key=lambda item: item.device)
 
 
-def _flag(series: dict[str, list[metrics.Sample]], name: str) -> bool | None:
+def _flag(series: metrics.Series, name: str) -> bool | None:
     """A gauge that means yes or no, or None when the exporter published none."""
     raw = value(series, name)
     return None if raw is None else bool(raw)

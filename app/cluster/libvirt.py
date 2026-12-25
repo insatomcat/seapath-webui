@@ -150,7 +150,7 @@ def reporting(exposition: Exposition) -> bool:
     return _UP in series or _STATE in series
 
 
-def _domains(series: dict[str, list[metrics.Sample]], host: str) -> list[LibvirtDomain]:
+def _domains(series: metrics.Series, host: str) -> list[LibvirtDomain]:
     memory = _by_domain(series.get(_MEMORY, []))
     vcpus = _by_domain(series.get(_VCPUS, []))
     disks, unread = _disks(series)
@@ -183,7 +183,7 @@ def _domains(series: dict[str, list[metrics.Sample]], host: str) -> list[Libvirt
 
 
 def _disks(
-    series: dict[str, list[metrics.Sample]],
+    series: metrics.Series,
 ) -> tuple[dict[str, list[LibvirtDisk]], set[str]]:
     """The capacity of every disk by domain, CD-ROM drives left out, and the
     domains whose disks this reading does not have.

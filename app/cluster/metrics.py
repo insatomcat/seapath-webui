@@ -17,7 +17,7 @@ labels, which is how `seapath-alloc` publishes its pool.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 
 # Prometheus escapes exactly three characters inside a label value.
 _UNESCAPE = {"n": "\n", '"': '"', "\\": "\\"}
@@ -36,7 +36,46 @@ class Sample:
         return f"Sample({self.labels!r}, {self.value!r})"
 
 
-def parse(text: str) -> dict[str, list[Sample]]:
+Series = Mapping[str, list[Sample]]
+"""What an exposition holds, by metric name."""
+
+
+class _Families(Series):
+    """The lines of an exposition, each family parsed when it is asked for.
+
+    `node_exporter` sends some five thousand lines for a hypervisor and the
+    longest page reads a few hundred of them, so parsing them all is most of
+    what a scrape costs this service. A family none of whose lines could be
+    read is absent, as if the exporter had not published it.
+    """
+
+    __slots__ = ("_lines", "_read")
+
+    def __init__(self, lines: dict[str, list[str]]) -> None:
+        self._lines = lines
+        self._read: dict[str, list[Sample]] = {}
+
+    def __getitem__(self, name: str) -> list[Sample]:
+        samples = self._read.get(name)
+        if samples is None:
+            parsed = (_sample(line) for line in self._lines[name])
+            samples = [sample for sample in parsed if sample is not None]
+            self._read[name] = samples
+        if not samples:
+            raise KeyError(name)
+        return samples
+
+    def __iter__(self) -> Iterator[str]:
+        return (name for name in self._lines if name in self)
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+    def __bool__(self) -> bool:
+        return any(True for _ in self)
+
+
+def parse(text: str) -> Series:
     """Every sample in an exposition, grouped by metric name.
 
     Unreadable lines are skipped rather than raised on. This reads a file
@@ -44,7 +83,7 @@ def parse(text: str) -> dict[str, list[Sample]]:
     cost the caller the rest of the exposition: a CPU map missing one core is
     worth more than no CPU map.
     """
-    found: dict[str, list[Sample]] = {}
+    found: dict[str, list[str]] = {}
     # On the new line alone, which is what ends a line in this format. The
     # string method also cuts at a form feed or a Unicode separator, and a
     # label may hold one.
@@ -52,28 +91,25 @@ def parse(text: str) -> dict[str, list[Sample]]:
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        parsed = _sample(line)
-        if parsed is None:
-            continue
-        name, sample = parsed
-        found.setdefault(name, []).append(sample)
-    return found
+        brace = line.find("{")
+        name = line[:brace] if brace >= 0 else line.partition(" ")[0]
+        found.setdefault(name, []).append(line)
+    return _Families(found)
 
 
-def _sample(line: str) -> tuple[str, Sample] | None:
+def _sample(line: str) -> Sample | None:
+    """The labels and the number of one line, or None when it is unreadable."""
     brace = line.find("{")
     if brace < 0:
-        name, _, rest = line.partition(" ")
-        value = _value(rest)
-        return (name, Sample({}, value)) if value is not None else None
+        value = _value(line.partition(" ")[2])
+        return Sample({}, value) if value is not None else None
 
-    name = line[:brace]
     end = _closing_brace(line, brace)
     if end < 0:
         return None
     labels = dict(_labels(line[brace + 1 : end]))
     value = _value(line[end + 1 :])
-    return (name, Sample(labels, value)) if value is not None else None
+    return Sample(labels, value) if value is not None else None
 
 
 def _closing_brace(line: str, start: int) -> int:
@@ -115,6 +151,10 @@ def _labels(raw: str) -> Iterator[tuple[str, str]]:
 
 
 def _quoted(raw: str, start: int) -> tuple[str, int]:
+    # Nearly every value holds no escape, and is then a slice.
+    end = raw.find('"', start)
+    if end >= 0 and raw.find("\\", start, end) < 0:
+        return raw[start:end], end + 1
     out: list[str] = []
     index = start
     while index < len(raw):

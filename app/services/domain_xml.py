@@ -338,7 +338,7 @@ class DomainXmlService:
         that did not answer, and a guest libvirt does not hold is left out.
         See D62.
         """
-        inventory = self._inventory.state().inventory
+        inventory = self._inventory.desired().inventory
         if inventory is None:
             return {}
         by_host: dict[str, list[str]] = {}
@@ -439,7 +439,7 @@ class DomainXmlService:
         cluster guest has no single machine: its domain follows Pacemaker, and
         its definition lives in the metadata of its image.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         inventory = state.inventory
         if inventory is None or guest not in inventory.guests:
             raise NoDomain(f"No guest called {guest!r} is declared in this inventory.")

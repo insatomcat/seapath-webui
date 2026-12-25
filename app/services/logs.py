@@ -293,7 +293,7 @@ class LogService:
         no trust into them, and a guest's journal belongs to whoever runs the
         guest.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return []
         return [
@@ -312,7 +312,7 @@ class LogService:
         report an incident as absent from a machine nobody had looked at.
         """
         checked = journal.checked(query)
-        state = self._inventory.state()
+        state = self._inventory.desired()
         targets = self.machines()
         if not targets:
             return Reading(warnings=[_NO_INVENTORY], inventory_commit=state.commit)

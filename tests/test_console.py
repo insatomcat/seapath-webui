@@ -636,7 +636,7 @@ def test_a_serial_console_needs_the_same_role(signed_in_viewer: TestClient) -> N
 
 def _standalone_service(tmp_path: Path, document: str, located: str | None):
     from app.inventory.parser import parse
-    from app.inventory.service import InventoryState
+    from app.inventory.service import Desired
 
     (tmp_path / "key").write_text("")
     record = tmp_path / "known_hosts"
@@ -648,7 +648,7 @@ def _standalone_service(tmp_path: Path, document: str, located: str | None):
         private_key_file=tmp_path / "key",
         known_hosts_file=record,
         hostname="box1",
-        inventory=lambda: InventoryState(
+        inventory=lambda: Desired(
             inventory=parse(document), seeded=True, this_host="box1"
         ),
         locate=lambda guest: located,

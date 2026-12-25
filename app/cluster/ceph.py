@@ -274,7 +274,7 @@ class CephReader:
         )
 
 
-def _messages(series: dict[str, list[metrics.Sample]]) -> list[CephMessage]:
+def _messages(series: metrics.Series) -> list[CephMessage]:
     """The health checks Ceph is currently raising.
 
     Published from Pacific on. An older cluster answers the status and no
@@ -293,7 +293,7 @@ def _messages(series: dict[str, list[metrics.Sample]]) -> list[CephMessage]:
     )
 
 
-def _monitors(series: dict[str, list[metrics.Sample]]) -> list[CephDaemon]:
+def _monitors(series: metrics.Series) -> list[CephDaemon]:
     quorum = _by_daemon(series, _MON_QUORUM)
     monitors = _daemons(series, _MON_METADATA, "mon")
     for daemon in monitors:
@@ -303,7 +303,7 @@ def _monitors(series: dict[str, list[metrics.Sample]]) -> list[CephDaemon]:
     return monitors
 
 
-def _managers(series: dict[str, list[metrics.Sample]]) -> list[CephDaemon]:
+def _managers(series: metrics.Series) -> list[CephDaemon]:
     """The managers, with the active one named.
 
     `ceph_mgr_status` is 1 on the active manager. It is published by that same
@@ -321,9 +321,7 @@ def _managers(series: dict[str, list[metrics.Sample]]) -> list[CephDaemon]:
     return managers
 
 
-def _daemons(
-    series: dict[str, list[metrics.Sample]], family: str, kind: str
-) -> list[CephDaemon]:
+def _daemons(series: metrics.Series, family: str, kind: str) -> list[CephDaemon]:
     return sorted(
         (
             CephDaemon(
@@ -339,7 +337,7 @@ def _daemons(
     )
 
 
-def _osds(series: dict[str, list[metrics.Sample]]) -> list[CephOsd]:
+def _osds(series: metrics.Series) -> list[CephOsd]:
     found: dict[str, CephOsd] = {}
     for sample in series.get(_OSD_METADATA, []):
         name = sample.labels.get("ceph_daemon", "")
@@ -385,7 +383,7 @@ def _osds(series: dict[str, list[metrics.Sample]]) -> list[CephOsd]:
     )
 
 
-def _pools(series: dict[str, list[metrics.Sample]]) -> list[CephPool]:
+def _pools(series: metrics.Series) -> list[CephPool]:
     by_id: dict[str, CephPool] = {}
     for sample in series.get(_POOL_METADATA, []):
         pool_id = sample.labels.get("pool_id", "")
@@ -418,7 +416,7 @@ def _pools(series: dict[str, list[metrics.Sample]]) -> list[CephPool]:
     return sorted(by_id.values(), key=lambda pool: pool.name)
 
 
-def _pg_states(series: dict[str, list[metrics.Sample]]) -> dict[str, int]:
+def _pg_states(series: metrics.Series) -> dict[str, int]:
     """Every state some placement group is in, empty states left out.
 
     A cluster at rest has twenty-odd families at zero, and a table of zeroes
@@ -443,9 +441,7 @@ def _versions(daemons: list[CephDaemon], osds: list[CephOsd]) -> dict[str, int]:
     return dict(sorted(found.items()))
 
 
-def _by_daemon(
-    series: dict[str, list[metrics.Sample]], family: str
-) -> dict[str, float]:
+def _by_daemon(series: metrics.Series, family: str) -> dict[str, float]:
     return {
         sample.labels.get("ceph_daemon", ""): sample.value
         for sample in series.get(family, [])

@@ -333,7 +333,7 @@ def containers(exposition: Exposition) -> list[ContainerUsage]:
     return sorted(found, key=lambda container: container.name)
 
 
-def _cpus(series: dict[str, list[metrics.Sample]]) -> tuple[CpuCounters, CpuCounters]:
+def _cpus(series: metrics.Series) -> tuple[CpuCounters, CpuCounters]:
     isolated = {
         sample.labels.get("cpu", "")
         for sample in series.get("node_cpu_isolated", [])
@@ -354,7 +354,7 @@ def _cpus(series: dict[str, list[metrics.Sample]]) -> tuple[CpuCounters, CpuCoun
     return housekeeping, spinning
 
 
-def _memory(series: dict[str, list[metrics.Sample]]) -> MemoryReading:
+def _memory(series: metrics.Series) -> MemoryReading:
     def read(name: str) -> int | None:
         return _whole(value(series, name))
 
@@ -380,7 +380,7 @@ def _memory(series: dict[str, list[metrics.Sample]]) -> MemoryReading:
     )
 
 
-def filesystems(series: dict[str, list[metrics.Sample]]) -> list[Filesystem]:
+def filesystems(series: metrics.Series) -> list[Filesystem]:
     available = {
         sample.labels.get("mountpoint", ""): sample.value
         for sample in series.get("node_filesystem_avail_bytes", [])
@@ -409,7 +409,7 @@ def filesystems(series: dict[str, list[metrics.Sample]]) -> list[Filesystem]:
     return sorted(found, key=lambda filesystem: filesystem.mountpoint)
 
 
-def _disks(series: dict[str, list[metrics.Sample]]) -> list[DiskCounters]:
+def _disks(series: metrics.Series) -> list[DiskCounters]:
     read = _by_label(series, "node_disk_read_bytes_total", "device")
     written = _by_label(series, "node_disk_written_bytes_total", "device")
     busy = _by_label(series, "node_disk_io_time_seconds_total", "device")
@@ -429,7 +429,7 @@ def _disks(series: dict[str, list[metrics.Sample]]) -> list[DiskCounters]:
     ]
 
 
-def _interfaces(series: dict[str, list[metrics.Sample]]) -> list[InterfaceCounters]:
+def _interfaces(series: metrics.Series) -> list[InterfaceCounters]:
     received = _by_label(series, "node_network_receive_bytes_total", "device")
     sent = _by_label(series, "node_network_transmit_bytes_total", "device")
     speed = _by_label(series, "node_network_speed_bytes", "device")
@@ -476,25 +476,21 @@ def _kind(device: str, assigned: dict[str, float]) -> str:
     return "physical" if assigned.get(device) == 0 else "logical"
 
 
-def _by_label(
-    series: dict[str, list[metrics.Sample]], name: str, label: str
-) -> dict[str, float]:
+def _by_label(series: metrics.Series, name: str, label: str) -> dict[str, float]:
     return {
         sample.labels.get(label, ""): sample.value for sample in series.get(name, [])
     }
 
 
-def _by_domain(series: dict[str, list[metrics.Sample]], name: str) -> dict[str, float]:
+def _by_domain(series: metrics.Series, name: str) -> dict[str, float]:
     return _by_label(series, name, "domain")
 
 
-def _by_id(series: dict[str, list[metrics.Sample]], name: str) -> dict[str, float]:
+def _by_id(series: metrics.Series, name: str) -> dict[str, float]:
     return _by_label(series, name, "id")
 
 
-def _device_sums(
-    series: dict[str, list[metrics.Sample]], name: str
-) -> dict[str, float]:
+def _device_sums(series: metrics.Series, name: str) -> dict[str, float]:
     """A per device counter of a domain, added up over its devices."""
     found: dict[str, float] = {}
     for sample in series.get(name, []):

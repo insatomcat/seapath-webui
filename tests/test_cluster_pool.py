@@ -17,6 +17,7 @@ metrics, and a node that answers, all in one reading.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import pytest
 
@@ -372,3 +373,32 @@ def test_a_cpu_with_an_unreadable_number_does_not_cost_the_node() -> None:
 
     assert node.observed_isolcpus == "4"
     assert [slot.cpu for slot in node.cpus] == [4]
+
+
+@pytest.mark.parametrize(
+    "recording", sorted((Path(__file__).parent / "expositions").glob("*.txt"))
+)
+def test_a_parsed_exposition_is_a_mapping_of_what_could_be_read(
+    recording: Path,
+) -> None:
+    text = recording.read_text()
+    series = metrics.parse(text)
+
+    names = {
+        line.split("{", 1)[0].split(" ", 1)[0]
+        for line in text.split("\n")
+        if line.strip() and not line.startswith("#")
+    }
+    assert set(series) <= names
+    assert len(series) == len(set(series))
+    assert all(series[name] and name in series for name in series)
+
+
+def test_a_family_with_nothing_readable_is_absent() -> None:
+    series = metrics.parse("broken NaN\nworse{unclosed=\n")
+
+    assert "broken" not in series
+    assert "worse" not in series
+    assert series.get("broken") is None
+    assert not series
+    assert list(series) == []

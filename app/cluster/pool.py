@@ -300,14 +300,14 @@ def _slot(sample: metrics.Sample) -> CpuSlot:
     )
 
 
-def _count(series: dict, name: str, severity: str) -> int:
+def _count(series: metrics.Series, name: str, severity: str) -> int:
     for sample in series.get(name, []):
         if sample.labels.get("severity") == severity:
             return int(sample.value)
     return 0
 
 
-def _age(series: dict) -> float | None:
+def _age(series: metrics.Series) -> float | None:
     """How old the exporter's reading is, in seconds.
 
     Shown rather than hidden. The collector runs on a fifteen second timer, so

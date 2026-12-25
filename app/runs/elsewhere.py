@@ -149,7 +149,7 @@ class PeerRuns:
         return Elsewhere(going, silent)
 
     def _others(self) -> dict[str, str]:
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return {}
         return {

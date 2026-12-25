@@ -355,7 +355,7 @@ class BackupTrustService:
         )
 
     def _members(self) -> list[tuple[str, str]]:
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return []
         found = []

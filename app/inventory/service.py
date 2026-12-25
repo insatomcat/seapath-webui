@@ -127,12 +127,11 @@ class GuestExists(RefusedWrite):
     """
 
 
-class InventoryState(BaseModel):
-    """What `GET /inventory` answers."""
+class Desired(BaseModel):
+    """The desired state, as every page that compares a machine with it reads it."""
 
     inventory: Inventory | None = None
     commit: str | None = None
-    validation: ValidationResult = Field(default_factory=ValidationResult)
     seeded: bool = Field(
         default=False, description="Whether an inventory exists at all yet"
     )
@@ -145,6 +144,12 @@ class InventoryState(BaseModel):
         default=None,
         description="Which entry in the inventory describes the machine serving it",
     )
+
+
+class InventoryState(Desired):
+    """What `GET /inventory` answers: the desired state, and what is wrong with it."""
+
+    validation: ValidationResult = Field(default_factory=ValidationResult)
 
 
 class RefusedFile(Exception):
@@ -189,16 +194,15 @@ class InventoryService:
 
     # Reading
 
-    def state(self) -> InventoryState:
-        """The desired state as this node holds it, parsed and validated.
+    def desired(self) -> Desired:
+        """The desired state as this node holds it, parsed.
 
         Called several times over while one page is drawn, because the panels of
         a page are separate endpoints and every one of them reads the desired
-        state. All of it is therefore cheap on purpose: the file is a read, the
-        parse is kept per text by `parser.parse`, and the commit is read out of
-        `.git` rather than by running git. What is done on every call is the scan
-        for the files the inventory names, which is the one answer that changes
-        without the text changing.
+        state, and once per scrape of an exporter. All of it is therefore cheap
+        on purpose: the file is a read, the parse is kept per text by
+        `parser.parse`, and the commit is read out of `.git` rather than by
+        running git.
 
         The commit is read first. One that lands between the two readings then
         pairs a newer text with an older commit, which a save sent back under
@@ -208,27 +212,40 @@ class InventoryService:
         commit = self._repository.head()
         document = self._repository.read()
         if not document.strip():
-            return InventoryState(seeded=False)
+            return Desired(seeded=False)
         try:
             inventory = parse(document)
         except InvalidInventory as error:
             # A hand edit that broke the file must not make the whole view
             # fail: the operator needs to see what is wrong in order to fix it.
-            return InventoryState(
+            return Desired(
                 seeded=True,
                 commit=commit,
                 parse_error=str(error),
             )
-        validation = validate(inventory)
-        validation.findings.extend(self._missing_files())
-        return InventoryState(
+        return Desired(
             inventory=inventory,
             commit=commit,
-            validation=validation,
             seeded=True,
             adopted=not _is_ours(document),
             this_host=self.identify(document, inventory),
         )
+
+    def state(self) -> InventoryState:
+        """The desired state with what is wrong with it.
+
+        For the Inventory page and for a launch, which are the two that act on
+        the findings. The files the inventory names are looked for on every
+        call, since that answer changes without the text changing, and a site
+        naming two hundred of them pays a thousand `stat` for it.
+        """
+        desired = self.desired()
+        # `dict` keeps the models as they are, where a dump would rebuild them.
+        state = InventoryState(**dict(desired))
+        if desired.inventory is not None:
+            state.validation = validate(desired.inventory)
+            state.validation.findings.extend(self._missing_files())
+        return state
 
     def _missing_files(self) -> list[Finding]:
         """The files the inventory names and nothing here holds.
@@ -402,7 +419,7 @@ class InventoryService:
     def versioned(self) -> tuple[str, str | None]:
         """The file, and the commit a save made from it has to name.
 
-        The commit is read first, for the reason `state` gives, and there is
+        The commit is read first, for the reason `desired` gives, and there is
         none for an inventory that holds nothing yet, as there.
         """
         commit = self._repository.head()
@@ -953,7 +970,7 @@ class InventoryService:
         `git log` is the audit trail, and an audit trail of "update inventory"
         forty times over is not one.
         """
-        state = self.state()
+        state = self.desired()
         previous = state.inventory
         if previous is None:
             return f"inventory: describe {', '.join(candidate.hosts)}"

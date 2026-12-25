@@ -295,7 +295,7 @@ def patch_host(
     # The candidate is the whole inventory with this machine changed, so the
     # reading it starts from has to be the one it replaces.
     with service.writing():
-        state = service.state()
+        state = service.desired()
         if state.inventory is None:
             raise ApiError(
                 "no_inventory",
@@ -605,7 +605,7 @@ def replicas(request: Request, user: User = viewer) -> ReplicationResponse:
     could disagree with them. See [D32](decisions.md#d32).
     """
     replication = _replication(request)
-    state = _service(request).state()
+    state = _service(request).desired()
     return ReplicationResponse(
         commit=replication.head(),
         replicas=replication.survey(state.inventory, state.this_host),
@@ -626,7 +626,7 @@ def replicate(
     machine named, unless `force` says this node holds the copy that wins.
     """
     replication = _replication(request)
-    state = _service(request).state()
+    state = _service(request).desired()
     head = replication.head()
     force = body is not None and body.force
     if head is None:

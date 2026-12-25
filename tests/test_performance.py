@@ -20,7 +20,9 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.inventory import delivery
+from app.cluster import metrics
+from app.inventory import delivery, references
+from app.inventory.repository import InventoryRepository
 from app.inventory.service import InventoryService
 from app.runs import fake
 from app.runs import service as runs_service
@@ -28,6 +30,7 @@ from app.runs import store as store_module
 from app.runs.install import CollectionInstaller
 from app.runs.models import RunRecord, RunState
 from app.runs.store import RunStore
+from app.services import vms
 from app.ui.routes import stamp
 from tests.fakes import build_collection_archive
 from tests.test_containers import CLUSTER, _import
@@ -307,3 +310,136 @@ def test_an_answer_of_the_api_is_not_compressed(signed_in: TestClient) -> None:
 
     assert len(response.content) > 10_000
     assert "content-encoding" not in response.headers
+
+
+# What a scrape costs beside the scrape
+
+
+@pytest.fixture
+def looked_for(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Each search of the disk for the files the inventory names."""
+    searches: list[int] = []
+    check = references.check
+
+    def counted(*args, **kwargs):
+        searches.append(1)
+        return check(*args, **kwargs)
+
+    monkeypatch.setattr(references, "check", counted)
+    return searches
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "/cluster",
+        "/storage",
+        "/realtime/pool",
+        "/realtime",
+        "/usage",
+        "/logs?scope=guests",
+    ],
+)
+def test_a_reading_of_the_machines_does_not_look_for_the_files_of_the_inventory(
+    signed_in: TestClient, looked_for: list[int], page: str
+) -> None:
+    """Every scrape asked which machine is behind its metrics proxy, and the
+    answer came with the whole inventory validated and each file it names
+    looked for: twelve times every five seconds on a four machine site."""
+    _import(signed_in, CLUSTER)
+    looked_for.clear()
+
+    assert signed_in.get("/api/v1" + page).status_code == 200
+
+    assert looked_for == []
+
+
+@pytest.mark.parametrize("page", ["/vms", "/vms/displays", "/containers"])
+def test_a_page_that_shows_the_missing_files_looks_for_them_once(
+    signed_in: TestClient, looked_for: list[int], page: str
+) -> None:
+    _import(signed_in, CLUSTER)
+    looked_for.clear()
+
+    assert signed_in.get("/api/v1" + page).status_code == 200
+
+    assert len(looked_for) <= 1
+
+
+def test_only_the_families_that_are_asked_for_are_parsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A page reads twenty families of the four hundred an exporter sends."""
+    parsed: list[str] = []
+    sample = metrics._sample
+
+    def counted(line: str):
+        parsed.append(line)
+        return sample(line)
+
+    monkeypatch.setattr(metrics, "_sample", counted)
+    series = metrics.parse('a{x="1"} 1\na{x="2"} 2\nb 3\nc 4\n')
+
+    assert [s.value for s in series["a"]] == [1, 2]
+    assert series.get("missing", []) == []
+    assert parsed == ['a{x="1"} 1', 'a{x="2"} 2']
+
+
+# What a page reads again of a repository that has not moved
+
+
+def _logs_read(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Each reading of the history, by its first argument after `log`."""
+    read: list[str] = []
+    run = InventoryRepository._git
+
+    def counted(self: InventoryRepository, *arguments: str) -> str:
+        if arguments[0] == "log":
+            read.append(arguments[1])
+        return run(self, *arguments)
+
+    monkeypatch.setattr(InventoryRepository, "_git", counted)
+    return read
+
+
+def test_the_history_is_searched_once_per_commit(
+    signed_in: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The list of guests searched the whole history at each reading, for what
+    each guest was created from."""
+    _import(signed_in, CLUSTER)
+    signed_in.get("/api/v1/vms")
+    read = _logs_read(monkeypatch)
+
+    signed_in.get("/api/v1/vms")
+    assert read == []
+
+    repository = signed_in.app.state.inventory_service._repository
+    before = repository.messages("vms: forget")
+    repository.commit(
+        content=repository.read() + "\n# touched\n",
+        message="vms: forget what guest1 was created from",
+        author="alice",
+    )
+    assert len(repository.messages("vms: forget")) == len(before) + 1
+
+
+def test_the_entries_of_the_guests_are_parsed_once_per_text(
+    signed_in: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _import(signed_in, CLUSTER)
+    parsed: list[str] = []
+    entries = vms.guest_entries
+
+    def counted(document: str):
+        parsed.append(document)
+        return entries(document)
+
+    monkeypatch.setattr(vms, "guest_entries", counted)
+    signed_in.get("/api/v1/vms")
+    signed_in.get("/api/v1/vms")
+    assert len(parsed) == 1
+
+    _import(signed_in, CLUSTER + "\n# touched\n")
+    signed_in.get("/api/v1/vms")
+    assert len(parsed) == 2

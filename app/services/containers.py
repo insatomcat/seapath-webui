@@ -334,7 +334,7 @@ class ContainerService:
     def containers(self) -> ContainersView:
         # The state first: the page saves against the commit it carries, which
         # must never be newer than the text the rows are read from.
-        state = self._inventory.state()
+        state = self._inventory.desired()
         document = self._inventory.raw()
         if not document.strip() or state.inventory is None:
             return ContainersView(note=_NO_INVENTORY, inventory_commit=state.commit)
@@ -595,7 +595,7 @@ class ContainerService:
         document = self._inventory.raw()
         if not document.strip():
             return []
-        state = self._inventory.state()
+        state = self._inventory.desired()
         machines = set(state.inventory.hosts) if state.inventory else set()
         guests = set(state.inventory.guests) if state.inventory else set()
 
@@ -929,7 +929,7 @@ class ContainerService:
             and name
             in ((self.workload(quadlet.name) or {}).get("colocated_with") or [])
         }
-        state = self._inventory.state()
+        state = self._inventory.desired()
         for guest, entry in state.inventory.guests.items() if state.inventory else []:
             if name in (entry.extra.get("colocated_vms") or []):
                 found.add(guest)
@@ -1051,7 +1051,7 @@ class ContainerService:
         that path. One the folder already holds with other bytes is someone
         else's, and is refused rather than overwritten.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         guests = state.inventory.guests if state.inventory else {}
         if name in guests:
             raise InvalidContainer(
@@ -1131,7 +1131,7 @@ class ContainerService:
         return [(scope, variables)], intended
 
     def _scope_hosts(self, document: str, scope: Scope, table: Any) -> list[str]:
-        state = self._inventory.state()
+        state = self._inventory.desired()
         machines = set(state.inventory.hosts) if state.inventory else set()
         if scope.is_group:
             if scope.name not in table:
@@ -1219,7 +1219,7 @@ class ContainerService:
         the units asked about are the ones this inventory declares. A machine
         that does not answer costs its own rows and nothing else.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return {}, [], {}
         wanted: dict[str, set[str]] = {}

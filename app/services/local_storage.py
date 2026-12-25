@@ -238,7 +238,7 @@ class LocalStorageService:
 
     def hosts(self) -> list[str]:
         """The machines of the inventory, which are where a volume can go."""
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return []
         return sorted(state.inventory.hosts)
@@ -249,7 +249,7 @@ class LocalStorageService:
         This node when no machine is named and the inventory declares it, the
         first machine otherwise.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         hosts = self.hosts()
         if state.inventory is None or not hosts:
             return LocalStorage(

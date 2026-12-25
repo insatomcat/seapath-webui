@@ -270,7 +270,7 @@ class DeclaredInventory:
     def __init__(self, address: str) -> None:
         self.address = address
 
-    def state(self) -> SimpleNamespace:
+    def desired(self) -> SimpleNamespace:
         node = SimpleNamespace(ansible_host=self.address)
         return SimpleNamespace(
             inventory=SimpleNamespace(hosts={"hyper1": node}), this_host="hyper1"

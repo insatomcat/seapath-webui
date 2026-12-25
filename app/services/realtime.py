@@ -203,7 +203,7 @@ class RealtimeService:
         through the exporter every node already runs, so this asks rather than
         duplicates. See `app/cluster/pool.py`.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             # A machine with no inventory still has a conformance list, and it
             # is the list an operator reads before writing the isolation down.
@@ -274,7 +274,7 @@ class RealtimeService:
         availability is asked before the commit, so the inventory never says
         something no run from here can apply.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None or host not in state.inventory.hosts:
             raise UnknownMachine(f"{host} is not a machine of the inventory.")
         received = state.inventory.hosts[host].extra.get(STRATEGY_VARIABLE)
@@ -454,7 +454,7 @@ class RealtimeService:
         because reading the tuning is exactly what an operator does before
         writing the isolation down.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None or state.this_host is None:
             return None, state.this_host, state.commit
         return (

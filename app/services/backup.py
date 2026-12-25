@@ -480,7 +480,7 @@ class BackupService:
         timeout. It has an endpoint of its own and a button that says what it
         costs.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return BackupView(note=_NO_INVENTORY, settings=self._settings(""))
 
@@ -844,7 +844,7 @@ class BackupService:
         key a backup would push with, and that order is Ansible's own, which
         this service cannot reproduce faithfully.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return None
         members = state.inventory.placement_hosts() or list(
@@ -854,7 +854,7 @@ class BackupService:
 
     def _member(self) -> tuple[str, str] | None:
         """The runner, with the address it is reached at."""
-        state = self._inventory.state()
+        state = self._inventory.desired()
         name = self.runner()
         if state.inventory is None or name is None:
             return None
@@ -875,7 +875,7 @@ class BackupService:
         same way, and a short one removes a great deal more than that. The
         sentence a refusal carries says which rule it is and why it exists.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             raise InvalidBackupSetting(_NO_INVENTORY)
         if not state.inventory.cluster_members:

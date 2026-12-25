@@ -917,7 +917,7 @@ Ulimit=rtprio=99
 on the machine being measured. `rtperfui` runs it inside its own container and
 pays for that with `--privileged` and `rtprio=99`. This service's quadlet says
 the opposite in its own comment: `CPUAffinity` on the housekeeping set,
-`CPUQuota=50%`, `Nice=5`, "the exact opposite of the rtperfui quadlet". Porting
+a `CPUQuota`, `Nice=5`, "the exact opposite of the rtperfui quadlet". Porting
 the code as it stands means granting real time privileges to the container that
 serves the management UI on a substation hypervisor, where it would compete
 with the guests it exists to describe. Two services on one machine, one of them
@@ -6474,3 +6474,34 @@ they are when the run is going here.
   lock.
 - A node whose version predates this one reads nobody. The others read its
   lock all the same, so the protection is whole once every node is updated.
+
+<a id="d85"></a>
+## D85 - Settled: the inventory is read without its findings, except where they are acted on
+
+Validating the inventory and looking for every file it names used to be part of
+every reading of it. Each scrape made one such reading, to learn whether the
+machine is behind its metrics proxy ([D67](#d67) takes twelve of them every
+five seconds on four machines), and each panel made another. On a site naming
+two hundred files that was most of what this service computed: its
+`CPUQuota` stopped it in two periods out of three while an operator went from
+page to page.
+
+**Two readings.** `InventoryService.desired` is the parsed file, its commit and
+which entry is this machine. It is what the pages, the scrapes and the runs
+compare machines with. `InventoryService.state` adds what is wrong with it, for
+the Inventory page and for the launch of a run, which are the two that act on
+the findings. The type of the first has no `validation`, so a caller that needs
+the findings and asks for the wrong one does not pass `mypy`.
+
+**An exposition is parsed one family at a time, when it is asked for.**
+`node_exporter` sends some five thousand lines for a hypervisor, and a page
+reads a few hundred.
+
+Measured on a laptop with the inventory and the expositions of a four machine
+site, in milliseconds of CPU: a reading of the Usage recorder went from 621 to
+23, the list of guests from 268 to 43, the containers from 292 to 80, the
+cluster from 139 to 11.
+
+**The quota is one CPU.** It was half of one, which made a page spend as long
+stopped as running. It bounds a service that loops, on housekeeping CPUs where
+`Nice` already lets the machine's own services go first.

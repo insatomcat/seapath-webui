@@ -26,7 +26,7 @@ from app.core.logging import audit_event
 from app.hosts.local import parse_cpu_list
 from app.inventory import quadlets
 from app.inventory.model import Inventory, Mode
-from app.inventory.service import InventoryService, InventoryState, one_write
+from app.inventory.service import Desired, InventoryService, one_write
 from app.runs import (
     actions,
     catalogue,
@@ -416,7 +416,7 @@ class RunService:
 
     def _addressable_guests(self) -> list[str]:
         """The guests a run could reach, from the inventory as it stands now."""
-        state = self._inventory.state()
+        state = self._inventory.desired()
         return [] if state.inventory is None else _addressable_guests(state.inventory)
 
     def collection_version(self) -> str:
@@ -600,7 +600,7 @@ class RunService:
         if running is None or running == entry.distribution:
             return None
 
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None or state.this_host not in state.inventory.hosts:
             return None
 
@@ -813,7 +813,7 @@ class RunService:
         """
         return scoping.choices(
             scoping.table(self._document()),
-            self._unreachable(self._inventory.state()),
+            self._unreachable(self._inventory.desired()),
             self._addressable_guests(),
         )
 
@@ -847,7 +847,7 @@ class RunService:
             ) from refused
 
     def _mode(self) -> Mode:
-        state = self._inventory.state()
+        state = self._inventory.desired()
         return state.inventory.mode if state.inventory else Mode.STANDALONE
 
     def _launch(
@@ -990,7 +990,7 @@ class RunService:
                 409,
             )
 
-        state = self._inventory.state()
+        state = self._inventory.desired()
         chosen = self._accepted_variables(entry, variables or {}, state)
 
         run_id = _new_run_id()
@@ -1475,7 +1475,7 @@ class RunService:
         self,
         entry: PlaybookEntry,
         supplied: dict[str, Any],
-        state: InventoryState,
+        state: Desired,
     ) -> dict[str, Any]:
         """Only what the catalogue entry declares.
 
@@ -1537,7 +1537,7 @@ class RunService:
         boot refuses it outright: the controller would go down with the reboot
         and leave the rest of the update undone.
         """
-        this_host = self._inventory.state().this_host
+        this_host = self._inventory.desired().this_host
         if this_host is None or plan.hosts is None or this_host not in plan.hosts:
             return None
         others = [host for host in plan.hosts if host != this_host]
@@ -1609,7 +1609,7 @@ class RunService:
         entry: PlaybookEntry,
         name: str,
         value: Any,
-        state: InventoryState,
+        state: Desired,
     ) -> None:
         """A machine variable names a machine of this inventory, not this one.
 
@@ -1838,7 +1838,7 @@ class RunService:
         to think about that is exactly the one measuring the latency inside one
         for the first time.
         """
-        state = self._inventory.state()
+        state = self._inventory.desired()
         declared = state.inventory.guests if state.inventory else {}
         guests = [name for name in unreachable if name in declared]
         if guests and len(guests) == len(unreachable):

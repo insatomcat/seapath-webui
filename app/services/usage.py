@@ -375,7 +375,7 @@ class UsageService:
         self._timeout = timeout
 
     def usage(self) -> UsageView:
-        state = self._inventory.state()
+        state = self._inventory.desired()
         if state.inventory is None:
             return UsageView(note=_NO_INVENTORY, inventory_commit=state.commit)
         targets = [

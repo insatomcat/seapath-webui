@@ -148,7 +148,7 @@ class SoftwareService:
         self._kernel = kernel
 
     def view(self) -> SoftwareView:
-        state = self._inventory.state()
+        state = self._inventory.desired()
         machines = self._machines()
         history = self._runs.list(limit=_HISTORY)
 
@@ -281,7 +281,7 @@ class SoftwareService:
                     "codes": availability[0].unmet_codes,
                 },
             )
-        this_host = self._inventory.state().this_host
+        this_host = self._inventory.desired().this_host
         itself = this_host if this_host in chosen else None
         return self._runs.launch_generated(
             plays.update_entry(),

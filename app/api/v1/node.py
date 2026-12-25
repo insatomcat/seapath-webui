@@ -146,7 +146,7 @@ def reboot(request: Request, user: User = admin) -> RebootResponse:
     has to end, with its status written, before the machine goes down. An
     administrator's act, the role that updates and so reboots the machines.
     """
-    this_host = request.app.state.inventory_service.state().this_host
+    this_host = request.app.state.inventory_service.desired().this_host
     if this_host is None:
         raise ApiError(
             "unknown_machine",
