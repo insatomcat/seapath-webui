@@ -11,6 +11,12 @@ this design that is irreducibly imperative. Configuring corosync, Pacemaker and
 Ceph is a convergence problem, and `seapath-ansible` already solves it. This
 document keeps them separate.
 
+**What exists today:** a node trusts itself (section 2) and reaches the others
+with the site key an operator uploads (section 2b). The exchange between two
+nodes, with its invitations, its one time tokens and its cluster CA, is
+**planned, not implemented**. Section 3 describes it, and the parts of the later
+sections that rest on it say so.
+
 ## 1. The target account is `ansible`, not `root`
 
 Verified in the repository, not assumed:
@@ -94,8 +100,9 @@ filesystem, through the read only `/etc/ssh` mount, and write them into a
 `known_hosts` the service owns. No network is involved, so there is nothing to
 intercept, and host key checking stays on.
 
-The same shape works for a peer at M3, where the host key travels over the
-mutually authenticated TLS channel rather than over the wire unverified.
+The host key of another machine is accepted by an operator who compared its
+fingerprint (section 2b). With the exchange of section 3 it would travel over
+the mutually authenticated TLS channel instead.
 
 ### The connection credentials are not in the inventory
 
@@ -107,9 +114,9 @@ its own key.
 
 ## 2b. Before the handshake exists: the site key
 
-The handshake below is the destination. It needs M3, and a site with three
-machines and an inventory needs to apply today, so there is an interim path and
-it is the one the site already uses.
+The handshake below is the destination, and nothing of it is built yet. A site
+with three machines and an inventory needs to apply today, so there is an
+interim path and it is the one the site already uses.
 
 Every machine installed from the SEAPATH ISO carries a site public key in the
 `ansible` account, and a conventional control machine holds the private half.
@@ -139,11 +146,13 @@ key exists. That is a real change and it is why this is an explicit act with a
 visible fingerprint and a remove button, rather than something the service
 arranges quietly.
 
-The handshake below removes the need for it: each pair of nodes gets its own
-key, generated where it is used, and no private key ever moves. A site that has
-uploaded a site key removes it once the mesh exists.
+The handshake below would remove the need for it: each pair of nodes gets its
+own key, generated where it is used, and no private key ever moves. A site that
+has uploaded a site key would remove it once the mesh exists.
 
 ## 3. The manual exchange, and what it buys
+
+**Planned, not implemented.** No page offers it and no endpoint answers for it.
 
 Same gesture as Proxmox, one paste per added node.
 
@@ -194,7 +203,9 @@ explicit act of trust for each machine, which is the property that matters.
 
 ## 4. Shape of the installed key
 
-Permanent, restricted, and auditable:
+Permanent, restricted, and auditable. The line below is the one a peer would
+get. Today the service writes one line only, for its relation with itself, in
+the same shape and with the comment `seapath-webui:node1->node1`:
 
 ```
 from="192.168.200.121,192.168.55.1",restrict ssh-ed25519 AAAA... seapath-webui:node1->node2
@@ -213,8 +224,9 @@ from="192.168.200.121,192.168.55.1",restrict ssh-ed25519 AAAA... seapath-webui:n
   [D19](decisions.md#d19---settled-the-shell-is-served-here-over-the-connection-a-run-makes).
 - The trailing comment is the relation identifier, and it is how the service
   finds its own lines in a file it shares with the ISO's site key.
-- One key pair per direction and per pair of nodes, so revoking one relation
-  does not touch the others, and the comment names the relation.
+- One key pair per direction and per pair of nodes once the exchange exists, so
+  revoking one relation does not touch the others, and the comment names the
+  relation.
 - The private key lives in `/etc/seapath/webui/ssh/`, mode 0600, and never
   leaves the node.
 
@@ -227,12 +239,14 @@ three machines share a corosync secret, a Ceph cluster and the storage of each
 other's VMs, so they are already in the same trust domain, and the SSH mesh
 makes that explicit rather than adding to it.
 
-Revocation is a UI action: remove the authorised key on both sides, drop the
-member certificate from the CA. It is offered per relation and for a whole node.
+Revocation is a UI action: it removes the line that carries the relation's
+comment on this machine, and no other line. Planned with the exchange: removing
+the key on both sides, dropping the member certificate from the CA, and doing
+it for a whole node.
 
 ## 5. Forming the cluster
 
-Once the mesh exists, there is nothing left to invent:
+Once this node reaches the others, there is nothing left to invent:
 
 1. The inventories merge. B's host entry moves into the cluster inventory, the
    `cluster_machines` group gains the node, and the operator fills the ring
@@ -258,8 +272,8 @@ what it could not settle. Steps 2 to 6 are then the same. See
 [inventory.md](inventory.md#proposing-a-cluster-inventory) and
 [D82](decisions.md#d82).
 
-The corosync authkey is generated and distributed by the role, over the SSH
-mesh, through the machine running the playbook. The service never handles it,
+The corosync authkey is generated and distributed by the role, over SSH,
+through the machine running the playbook. The service never handles it,
 never stores it, and never logs it. That is a direct benefit of not
 reimplementing the logic.
 
@@ -269,33 +283,36 @@ reimplementing the logic.
 from Pacemaker with `crm_node -R` and from Ceph with `ceph orch host rm`,
 delegating to the first node that is not the one being removed.
 
-The UI runs it from a **surviving** node, which is why the mesh is full rather
-than star shaped: the node being removed is frequently the one that failed, and
+The UI runs it from a **surviving** node, which today is any that holds the
+site key, and which is why the planned mesh is full rather than star shaped: the node being removed is frequently the one that failed, and
 if only it could drive Ansible, the cluster could not repair itself. After the
-run, the node leaves the inventory in a commit, and its trust relations are
-revoked on every remaining member.
+run, the node leaves the inventory in a commit. Revoking its trust relations on
+every remaining member is planned with the exchange.
 
 ## 7. Failure modes to handle explicitly
 
 | Situation | Behaviour |
 |---|---|
-| Fingerprint mismatch on paste | Abort, show both fingerprints, no override path |
-| Token expired or already used | Abort, offer to generate a new one on A |
+| Fingerprint mismatch on paste | Planned: abort, show both fingerprints, no override path |
+| Token expired or already used | Planned: abort, offer to generate a new one on A |
 | Trust established but the playbook fails midway | The mesh and the inventory stay, the run is re-runnable, the run view names the hosts that were reached |
 | A member is unreachable when replicating the inventory | The push names that machine in its result, the machines that were reached hold the commit, and the page shows the commit each one holds |
-| Two operators join two nodes at once | The cluster wide run lock serialises them, the second is refused with the running run named |
+| Two operators launch a run from two nodes at once | Nothing stops the second: the run lock is per node. A lock the whole cluster sees is planned, not implemented |
 | Quorum lost | The inventory stays writable and replicable, since git decides which copy wins. A run is still possible, which is what makes `cluster_remove_machine.yaml` usable from the surviving node. The cluster view is degraded but still readable |
 
 ## 8. Test plan
 
-With a fake host and a fake peer:
+With a fake host:
+
+- the generated `authorized_keys` line, byte for byte, including `from=` derived
+  from the inventory;
+- revocation removing exactly the intended keys and nothing else.
+
+With a fake peer, once the exchange exists:
 
 - the trust handshake, including fingerprint mismatch, expired token, replayed
   token, and a peer that dies between steps 3 and 4;
-- the generated `authorized_keys` line, byte for byte, including `from=` derived
-  from the inventory;
-- the mesh closure logic when a third node joins two existing members;
-- revocation removing exactly the intended keys and nothing else.
+- the mesh closure logic when a third node joins two existing members.
 
 On real machines, as the M3 acceptance criterion:
 

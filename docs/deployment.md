@@ -42,8 +42,9 @@ Contents:
 - `rsync`, which `ansible.posix.synchronize` runs on the controller as well as
   on the target. Four roles push files with it, `configure_physical_machine`
   among them, so a commissioning run needs it;
-- `libvirt0` and the `vm_manager` package, for the runtime plane;
-- the `ceph` client libraries that `vm_manager` needs in cluster mode;
+- `ceph-common`, for `rbd`, which reads the images and the metadata of the
+  guests. No libvirt client and no `vm_manager`: the runtime plane is a run of
+  one task, and the module it calls executes on the hypervisor;
 - `iproute2`, for the one reading that is not a file under `/proc` or `/sys`:
   sysfs carries no IPv4 address. No `systemd` and no `chrony`, which this image
   carried while it read unit states, the journal and the clock offset from the
@@ -54,12 +55,8 @@ Contents:
   checkout needs it too, which is why a run that cannot find it is refused with
   the package named. See [D48](decisions.md#d48).
 
-Each layer arrives with the milestone that uses it, so that the image never
-carries the dependency tree, or the CVEs, of something no code calls yet. M0
-ships the service and the reading tools. The Ansible layer, meaning
-`ansible-core`, the collection, `git` and the OpenSSH client, arrives at M1 with
-the run adapter. The runtime layer, `libvirt0`, `vm_manager` and the Ceph client
-libraries, arrives at M2.
+The image never carries the dependency tree, or the CVEs, of something no code
+calls.
 
 `git` is not incidental: the inventory repository is the configuration audit
 trail, and the service shells out to `git` for every commit, diff and revert.
@@ -171,10 +168,10 @@ existing is not enough: the quadlet creates the state volume, so an empty
 would leave those nodes with no playbook at all.
 
 The two are never stacked. A run records one fingerprint, and a tree assembled
-from two installs is one no CI has ever executed. The root is resolved once, at
-start, for the same reason: a collection dropped in the volume while a
-convergence is going must not change what that run is halfway through
-executing.
+from two installs is one no CI has ever executed. The root is resolved at every
+access, so the next run executes a collection that has just been installed, with
+no restart. An installation takes the run lock, so it never changes what a run
+is halfway through executing.
 
 The choice lands in the journal at every boot, with the fingerprint, whenever
 it is the site's collection that is running. That is code which arrived outside
@@ -802,3 +799,107 @@ A site with its own registry reachable directly needs none of this: setting
 tag ([D23](decisions.md#d23)) and the Deployment page asks the registry the
 reference names. That registry has to answer a tag list anonymously, as Docker
 Hub does, because this service holds no registry credentials.
+
+## 9. Settings
+
+Every setting is an environment variable of the container, read once at start.
+The defaults are the ones a node runs on.
+
+The role writes the address, the port, the groups, the account and the extra
+certificate names from the variables of section 4, and writes the quadlet again
+at every run, so a line added to it by hand does not last. Any other setting
+goes in a file beside it, which the role leaves alone:
+
+```ini
+# /etc/containers/systemd/seapath-webui.container.d/site.conf
+[Container]
+Environment=SEAPATH_WEBUI_CONSOLE_ENABLED=0
+```
+
+Then `systemctl daemon-reload` and `systemctl restart seapath-webui`. Podman
+5.4, the version of Debian 13, reads that directory. On a machine whose Podman
+does not, `systemctl cat seapath-webui` shows no trace of the variable.
+
+A test holds the tables below to `app/core/settings.py`, names and defaults.
+
+### Reaching the service
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SEAPATH_WEBUI_BIND_ADDRESS` | `auto` | Address the service listens on. `auto` is the one of the interface carrying the default route |
+| `SEAPATH_WEBUI_PORT` | `8006` | Port it listens on |
+| `SEAPATH_WEBUI_TLS_ADDITIONAL_SANS` | empty | Extra names in the certificate generated at first boot, comma separated |
+| `SEAPATH_WEBUI_SESSION_TTL_SECONDS` | `28800` | How long a session lasts after the sign in |
+| `SEAPATH_WEBUI_SESSION_COOKIE_NAME` | `seapath_session` | Start of the session cookie's name, completed with a suffix of the node |
+| `SEAPATH_WEBUI_CSRF_COOKIE_NAME` | `seapath_csrf` | Start of the CSRF cookie's name, completed the same way |
+| `SEAPATH_WEBUI_CSRF_HEADER_NAME` | `X-CSRF-Token` | Header the CSRF token is sent back in. The pages send this one, so another name breaks them |
+
+### Accounts and roles
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SEAPATH_WEBUI_ADMIN_GROUP` | `seapath-admin` | Unix group granting the `admin` role |
+| `SEAPATH_WEBUI_OPERATOR_GROUP` | `seapath-operator` | Unix group granting the `operator` role |
+| `SEAPATH_WEBUI_VIEWER_GROUP` | `seapath-viewer` | Unix group granting the `viewer` role |
+| `SEAPATH_WEBUI_ALLOW_ROOT_LOGIN` | `true` | Whether `root` signs in, as an administrator. A site turns it off once another administrator exists. See [D6](decisions.md#d6) |
+| `SEAPATH_WEBUI_PAM_SERVICE` | `seapath-webui` | PAM service passwords are checked with, shipped in the image |
+| `SEAPATH_WEBUI_ANSIBLE_USER` | `ansible` | Account every run connects as. It must match `ansible_user` in the inventory |
+| `SEAPATH_WEBUI_ANSIBLE_SSH_DIR` | `/home/ansible/.ssh` | The `.ssh` directory of that account |
+
+### Console and logs
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SEAPATH_WEBUI_CONSOLE_ENABLED` | `true` | Whether the terminals exist at all. See [D19](decisions.md#d19) |
+| `SEAPATH_WEBUI_CONSOLE_MIN_ROLE` | `admin` | Lowest role that opens one. A console is root on the machine it reaches |
+| `SEAPATH_WEBUI_CONSOLE_MAX_SESSIONS` | `4` | How many are open at once on this node |
+| `SEAPATH_WEBUI_CONSOLE_IDLE_TIMEOUT_SECONDS` | `900` | A console nobody types into closes after this long. `0` never closes one |
+| `SEAPATH_WEBUI_CONSOLE_TARGET` | `127.0.0.1` | Address the console of this machine connects to. The loopback is the one the trust always covers |
+| `SEAPATH_WEBUI_LOGS_MIN_ROLE` | `viewer` | Lowest role that reads the journal of the machines. See [D63](decisions.md#d63) |
+| `SEAPATH_WEBUI_LOGS_CONNECT_TIMEOUT_SECONDS` | `5` | How long a machine is given to accept the connection |
+| `SEAPATH_WEBUI_LOGS_TIMEOUT_SECONDS` | `20.0` | How long it is given to answer |
+
+### What is kept, and where
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SEAPATH_WEBUI_STATE_DIR` | `/etc/seapath/webui` | Certificate, session secret and SSH keys |
+| `SEAPATH_WEBUI_INVENTORY_DIR` | `/etc/seapath/inventory` | The inventory repository |
+| `SEAPATH_WEBUI_MAX_INVENTORY_FILE_BYTES` | `4194304` | Above this, a file is refused by the repository and sent to the artefacts |
+| `SEAPATH_WEBUI_ARTEFACTS_DIR` | `/var/lib/seapath-webui/artefacts` | Large files the inventory names, out of git |
+| `SEAPATH_WEBUI_IMPORTS_DIR` | `/var/lib/seapath-webui/imports` | Container deliveries between their upload and their installation. On the filesystem of the artefacts |
+| `SEAPATH_WEBUI_RUNS_DIR` | `/var/lib/seapath-webui/runs` | One directory per run |
+| `SEAPATH_WEBUI_RUNS_KEPT` | `300` | How many runs are kept, the newest. `0` keeps every one. See [D75](decisions.md#d75) |
+| `SEAPATH_WEBUI_SITE_COLLECTIONS_DIR` | `/var/lib/seapath-webui/collections` | The collection installed on this node, which wins over the image's. See [D23](decisions.md#d23) |
+
+### Reading the machines
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SEAPATH_WEBUI_NODE_EXPORTER_PORT` | `9100` | Port of `prometheus-node-exporter` |
+| `SEAPATH_WEBUI_LIBVIRT_EXPORTER_PORT` | `9177` | Port of `libvirt-exporter` |
+| `SEAPATH_WEBUI_PODMAN_EXPORTER_PORT` | `9882` | Port of `prometheus-podman-exporter` |
+| `SEAPATH_WEBUI_HA_CLUSTER_EXPORTER_PORT` | `9664` | Port of `ha_cluster_exporter` |
+| `SEAPATH_WEBUI_CEPH_EXPORTER_PORT` | `9283` | Port of the Ceph manager's Prometheus module |
+| `SEAPATH_WEBUI_METRICS_PROXY_PORT` | `9464` | Port of the proxy that serves all of them on the machines carrying `deploy_metrics_proxy_enabled` |
+| `SEAPATH_WEBUI_METRICS_PROXY_CA_FILE` | empty | CA that signs the certificates of those proxies. Empty, each one is read once over SSH and pinned |
+| `SEAPATH_WEBUI_SCRAPE_WINDOW_SECONDS` | `3.0` | How long one reading of an exporter serves the panels that ask for it. `0` reads again for each. See [D45](decisions.md#d45) |
+| `SEAPATH_WEBUI_USAGE_PERIOD_SECONDS` | `5.0` | How often the Usage page's readings are taken. See [D67](decisions.md#d67) |
+| `SEAPATH_WEBUI_USAGE_WINDOW_SECONDS` | `300.0` | How far back they go |
+| `SEAPATH_WEBUI_USAGE_IDLE_SECONDS` | `900.0` | They stop when nobody signed in has asked for anything for this long |
+| `SEAPATH_WEBUI_REGISTRY_TIMEOUT` | `5.0` | Seconds the registry is given to say which versions of this service exist |
+
+### The image and the test suite
+
+These describe how the container is built and mounted. A node leaves them alone.
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SEAPATH_WEBUI_COLLECTION_VERSION` | `unknown` | Version of the collection in the image, written by its build |
+| `SEAPATH_WEBUI_COLLECTIONS_PATH` | `/opt/ansible/collections` | Where the image holds that collection. A source checkout points it at its own |
+| `SEAPATH_WEBUI_HOST_ROOT` | `/` | Root the hardware is read under. The tests point it at a recorded machine |
+| `SEAPATH_WEBUI_HOST_ETC_ROOT` | `/run/host/etc` | Where the quadlet mounts the machine's `/etc` |
+| `SEAPATH_WEBUI_SSH_CONFIG_DIR` | `/etc/ssh` | Where the machine's public host keys are read |
+| `SEAPATH_WEBUI_CLIENT_SSH_CONFIG_FILE` | `/root/.ssh/config` | The ssh client configuration written for the runs, inside the container |
+| `SEAPATH_WEBUI_USE_FAKES` | `false` | Serve invented readings, to work on the pages without a machine. Never on a node |
+| `SEAPATH_WEBUI_LOG_LEVEL` | `INFO` | Level of the service's own log |

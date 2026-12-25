@@ -123,9 +123,9 @@ def check_account_files() -> list[str]:
 def collections_root(settings) -> Path:
     """The collection root this service runs playbooks from.
 
-    Resolved once at start rather than at every run: a collection installed in
-    the volume while a convergence is going must not change what that run is
-    halfway through executing, since a run is identified by the code it ran.
+    Asked again at every access, so a run executes the collection installed just
+    before it. Installing one takes the run lock, so it never changes what a run
+    is halfway through executing.
     """
     return catalogue.select_root(
         settings.site_collections_dir, settings.collections_path

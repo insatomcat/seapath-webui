@@ -9,6 +9,7 @@ Settled decisions are recorded with their reasoning, because the reasoning is
 what a later reader needs in order to know whether the decision still holds.
 Open ones carry a recommendation so implementation is never blocked.
 
+<a id="d1"></a>
 ## D1 - Settled: the UI edits the inventory, it does not configure machines
 
 **The structural decision of the project.** Three candidates were weighed:
@@ -40,6 +41,7 @@ The three machines already share a corosync secret, a Ceph cluster and each
 other's VM storage, so the mesh makes an existing trust domain explicit rather
 than creating a new one.
 
+<a id="d2"></a>
 ## D2 - Settled: the trust targets the `ansible` account, permanently, restricted
 
 Root SSH is not an option: `configure_hardening` sets `PermitRootLogin no`,
@@ -61,6 +63,7 @@ because Ansible needs arbitrary root and pretending otherwise would be theatre.
 Say so in the security documentation rather than implying a limit that is not
 there.
 
+<a id="d3"></a>
 ## D3 - Settled: the inventory is a git repository replicated across nodes
 
 The commit hash as the version of the desired state, `git log` as the audit
@@ -74,6 +77,7 @@ which is the most orthodox infrastructure as code answer but makes an offline
 commissioning impossible, and commissioning is precisely when a substation is
 least connected.
 
+<a id="d4"></a>
 ## D4 - Settled: three nodes
 
 Not an arbitrary limit. The reference cluster inventory encodes a physical ring:
@@ -84,6 +88,7 @@ breaks the loop. `/etc/cluster.conf` also has room for exactly three entries and
 a form field. Two hypervisors plus one observer, or three hypervisors, covers
 the target deployment.
 
+<a id="d5"></a>
 ## D5 - Open: VM console
 
 A serial or VNC console is what makes a UI feel complete, and it is also a
@@ -105,6 +110,7 @@ console this entry is about.*
 console's own connection, for `admin` by default. And by [D62](#d62) for the
 screen: a guest's VNC display, relayed over the same connection.*
 
+<a id="d6"></a>
 ## D6 - Open: first login credentials
 
 The ISO must produce a machine reachable from a browser immediately, with no
@@ -122,6 +128,7 @@ and therefore do not exist on a machine that has never converged. The behaviour
 is behind `SEAPATH_WEBUI_ALLOW_ROOT_LOGIN`, default true, so a site that has
 created real operator accounts can turn it off without a new release.
 
+<a id="d7"></a>
 ## D7 - Open: where this repository ends up
 
 The service manages SEAPATH machines and ships the SEAPATH collection. It may
@@ -135,6 +142,7 @@ maintainers once M1 is demonstrable.
 `Apache-2.0` for code and `CC-BY-4.0` for documentation, and the RTE copyright
 line the sibling repositories use. Nothing in the tree assumes this URL.
 
+<a id="d8"></a>
 ## D8 - Settled: whole playbooks, scoping later if the need is proven
 
 A full `seapath_setup_main.yaml` on a live cluster restarts a lot, so scoping by
@@ -150,6 +158,7 @@ entry with its tags baked in. A free form tag field never appears in the UI.
 The catalogue is [playbooks.md](playbooks.md), and it is deliberately smaller
 than the list of playbooks in the repository.
 
+<a id="d9"></a>
 ## D9 - Open: run the Ansible process in a sibling container
 
 Would let a run survive a restart of the service itself, at the cost of access
@@ -163,6 +172,7 @@ report losing runs for reasons other than a reboot.
 *Recommendation followed.* The quadlet asks for no podman socket, and M1 runs
 `ansible-runner` in the service process.
 
+<a id="d10"></a>
 ## D10 - Settled: a node cannot report its SEAPATH version
 
 Found while implementing the node view, and it contradicted the first draft of
@@ -180,6 +190,7 @@ A run is identified by the pair "inventory commit, collection version".
 If a SEAPATH release later writes a version marker on the installed system, the
 field is already there to fill.
 
+<a id="d11"></a>
 ## D11 - Settled: the service ships its own ansible.cfg
 
 `galaxy.yml` lists `ansible.cfg` under `build_ignore`, so the installed
@@ -199,6 +210,7 @@ The consequence for reproducibility is worth stating: a run is identified by
 the inventory commit, the collection version **and** this configuration. The
 first two are reported by the API, and the third is an artefact.
 
+<a id="d12"></a>
 ## D12 - Settled: an entry the shipped collection lacks is not offered
 
 The catalogue names playbooks in a collection released on its own schedule, so
@@ -214,6 +226,7 @@ offers neither. The image is built from `seapathalloc`, which is what makes the
 two entries offerable, and the check stays: it is what a SEAPATH release
 renaming a playbook underneath this service runs into next.
 
+<a id="d13"></a>
 ## D13 - Settled: live state is the exporter's, this service reads what a machine *is*
 
 The node view first served both halves of "what about this machine": what it
@@ -260,6 +273,7 @@ service can add that Prometheus cannot is **conformance**: whether the machines
 match the inventory they were converged from, which is a question about the
 desired state and belongs here.
 
+<a id="d14"></a>
 ## D14 - Settled: the service earns the right to write a file by reproducing it
 
 Adoption of an existing inventory was specified in
@@ -327,6 +341,7 @@ What the editor refuses, rather than approximates: adding or removing a machine,
 and changing a role, which means moving a host between groups. Both are cluster
 formation and arrive with it at M3.
 
+<a id="d15"></a>
 ## D15 - Settled: the site key is an interim path to the other machines, and it is explicit
 
 An ISO and an inventory have to be enough to deploy a cluster. Importing and
@@ -358,6 +373,7 @@ And it does not accept a passphrase protected key: nothing here can type a
 passphrase during a run at three in the morning, and storing the passphrase next
 to the key it protects is a decision dressed as a feature.
 
+<a id="d16"></a>
 ## D16 - Superseded by [D20](#d20): the guided form and the file are both editors, on the same page
 
 Kept here for its reasoning, which [D20](#d20) answers point by point after the
@@ -405,6 +421,7 @@ service refuses to create an account nobody reviewed. That is a console job or
 a reinstall, and saying so is better than a button that half works.
 
 
+<a id="d17"></a>
 ## D17 - Settled: the inventory is a folder, mounted where a control machine would put it
 
 The first real inventory this service met uploads two quadlets:
@@ -479,6 +496,7 @@ Two consequences worth stating:
   from a task that failed on every host at once because `any_errors_fatal` is
   on.
 
+<a id="d18"></a>
 ## D18 - Settled: the large files live beside the repository
 
 `vm_disk: "../files/guest.qcow2"` names the same kind of thing as a quadlet
@@ -507,6 +525,7 @@ limit is refused by the versioned folder with the artefacts named in the
 refusal, because the alternative is an operator who cannot tell why one upload
 worked and another did not.
 
+<a id="d19"></a>
 ## D19 - Settled: the shell is served here, over the connection a run makes
 
 [SPEC.md](../SPEC.md) put the shell with Cockpit, and this takes it back. The
@@ -590,6 +609,7 @@ This decision covers the shell on **this** node. [D51](#d51) extends it to the
 other machines and to the guests a run reaches over SSH. A serial or VNC
 console into a guest is still [D5](#d5---open-vm-console): it is a proxy into a
 machine through libvirt, which no run ever uses.
+<a id="d20"></a>
 ## D20 - Settled: the inventory page is an editor over the folder, and the form is gone
 
 [D16](#d16) kept the guided form beside the file and argued that what it held
@@ -630,6 +650,7 @@ too, in the colour of a warning: a missing quadlet is a convergence that stops
 at the task copying it, on every host at once, and the answer is now one click
 rather than a search.
 
+<a id="d21"></a>
 ## D21 - Settled: the catalogue is the collection, read, with the reviewed entries on top
 
 The catalogue was thirteen entries written by hand against one version of
@@ -692,6 +713,7 @@ does. Both are the dangerous direction, and both are exactly what a human
 writing thirteen entries by hand gets wrong.
 
 
+<a id="d22"></a>
 ## D22 - Settled: the prerequisites are filtered by what this machine runs
 
 The five `prerequisites` playbooks are the only entries in the catalogue where
@@ -725,6 +747,7 @@ What this is not is a claim about the other machines. The service reads one
 `seapath_setup_main`, and the note on every one of the five says so.
 
 
+<a id="d23"></a>
 ## D23 - Open: the collection is updated as an artefact, the image by a playbook
 
 Everything a run executes is built into the image. The collection is cloned and
@@ -873,6 +896,7 @@ in the code. What moves is the schedule. The collection stops being tied to the
 release of this image, and the image stops being something an operator updates
 by hand on a machine they had to ssh into.
 
+<a id="d24"></a>
 ## D24 - Settled: the real time measurement runs on the target, over SSH
 
 `rtperfui` is a separate node local service that measures real time
@@ -1000,6 +1024,7 @@ Retiring it is the point rather than a side effect: a second web service on
 every hypervisor, privileged, with its own port and its own trust story, is
 host surface this design spent considerable effort not having.
 
+<a id="d25"></a>
 ## D25 - Settled: the per VM CPU map is dropped, because seapath-alloc removed the problem it drew
 
 [D24](#d24) deferred `rtperfui`'s per VM CPU map to M2, on the grounds that it
@@ -1078,6 +1103,7 @@ Neither is built yet, and both are M2. What is settled here is the direction:
 this service edits the profile and checks the outcome against it, and never
 draws the placement.
 
+<a id="d26"></a>
 ## D26 - Settled: the pool is read from each node's exporter, and the page aggregates the cluster
 
 [D25](#d25) dropped the per VM CPU map on two grounds: this container cannot
@@ -1178,6 +1204,7 @@ would give the local node with one bind mount and no network. It answers for
 one machine, which is the design this decision is moving away from, and it adds
 host surface to avoid a request to a port the cluster already serves.
 
+<a id="d27"></a>
 ## D27 - Settled: the tuning is published by the exporter, and the checks answer for every machine
 
 [D26](#d26) left the Real time page split down the middle. The CPU pool came
@@ -1279,6 +1306,7 @@ of the same reading.
 told, which lives in the repository this service writes. The collector reports
 what it read, and the comparison stays here.
 
+<a id="d28"></a>
 ## D28 - Settled: the Real time page is four views and a bar that summarises them
 
 [D26](#d26) and [D27](#d27) made every panel of the Real time page answer for
@@ -1330,6 +1358,7 @@ It fits, and it costs the reading that makes the matrix worth having: the
 values are the finding, and a page that hides them behind a click is a page
 where nobody sees that two machines isolate different CPUs.
 
+<a id="d29"></a>
 ## D29 - Settled: the cluster view reads the exporters, and administers nothing
 
 An operator running a SEAPATH cluster has one question this service could not
@@ -1476,6 +1505,7 @@ What stays refused is what the rule was always about: standby, migrate, evict,
 and every other verb that decides where things run. Pacemaker decides that, and
 where a resource is *allowed* to run is a constraint the roles write.
 
+<a id="d30"></a>
 ## D30 - Settled: a VM is added from one page, and the mechanism underneath is unchanged
 
 The VMs page in its first form was a reading. It listed what the inventory
@@ -1577,6 +1607,7 @@ here. And `preferred_host`, `pinned_host`, `priority` and `live_migration` are
 baked at creation: a panel presenting them beside the things that change live
 would be lying about half of them.
 
+<a id="d31"></a>
 ## D31 - Settled: the RBD metadata is asked of Ceph, directly
 
 A guest's Pacemaker configuration lives as metadata on its system disk image.
@@ -1682,6 +1713,7 @@ command on `cluster_vm` with an allow-list of the `_` keys, and a way for
 `enable_vm` to re-read them without a full stop. The second is the one that
 matters, because it is what would turn the outage into a reconfiguration.
 
+<a id="d32"></a>
 ## D32 - Settled: the inventory is replicated by an explicit push, over the SSH path a run already uses
 
 [D3](#d3) settled that the inventory is a git repository replicated across the
@@ -1882,6 +1914,7 @@ copy held by a machine the inventory declares, at the path
 configuration file, no unit restarted, no command beyond what `git push` runs
 on the far side. A machine still changes only when a playbook converges it.
 
+<a id="d33"></a>
 ## D33 - Superseded in part by [D68](#d68) and [D72](#d72): a container is a quadlet, and the page reads the three variables that already deploy one
 
 Containers were the one thing running on a SEAPATH machine that this service
@@ -2132,6 +2165,7 @@ A return still writes nothing. `crm resource clear` removes the `cli-prefer`
 and leaves the `prefer-` rule, so the cluster leans back to the declared member
 by itself, and the confirmation says which rule stays.
 
+<a id="d34"></a>
 ## D34 - Settled: a placement can be told to the cluster, and a return puts back what the inventory declares
 
 Moving a guest on purpose is the one act nobody would design a declarative
@@ -2374,6 +2408,7 @@ is an unannounced outage. The return button is the expiry, and it is asked for.
 constraint. `virsh migrate` between two machines the inventory does not join
 into a cluster is not a thing this service knows how to make safe.
 
+<a id="d35"></a>
 ## D35 - Settled: the browser is told what this page may do, and never told to trust the certificate
 
 An authenticated session here is root on every machine of the cluster: the
@@ -2447,6 +2482,7 @@ would get into a page, which is the CSRF check, the session handling and the
 escaping in the templates. It is the second lock, and the reason to have it is
 that the first one is written by hand.
 
+<a id="d36"></a>
 ## D36 - Settled: the local node is judged on its exporter too, and its own files are the fallback
 
 [D27](#d27) gave the local node a reading of its own. It reads `/proc` and
@@ -2526,6 +2562,7 @@ variable, which hid six reads, and it never looked at the helper that joins
 onto the `/etc` mount at all. Every read now goes through one of two helpers
 per root, and a method that reaches a root itself fails a test of its own.
 
+<a id="d37"></a>
 ## D37 - Settled: a panel that ages is read again where it is, by a control of its own
 
 The pages that report a live plane, VMs, Containers, the CPU pool and the three
@@ -2634,6 +2671,7 @@ before it drew, and the branch that succeeds takes down the sentence that said
 the reading was impossible. A control that reads a panel twice is what turned
 those into paths that actually run.
 
+<a id="d38"></a>
 ## D38 - Settled: the completion offers every variable the installed collection declares, behind the curated table
 
 `app/inventory/vocabulary.py` is 81 variables a human read off four
@@ -2722,6 +2760,7 @@ collection, and `validate()` is untouched. The tail feeds a completion and a
 suggestion, both of which an operator can ignore, and a site's own variable
 read only by its own templates stays as legitimate as it was.
 
+<a id="d39"></a>
 ## D39 - Settled: the guests are subtracted from a convergence, and a run can be narrowed
 
 Eight catalogue entries name `VMs` in their `hosts:` line, `seapath_setup_main`
@@ -2796,6 +2835,7 @@ which carries the playbook's own patterns and the limit. A pattern it cannot
 read, a wildcard in a derived entry, is reported as unread rather than answered
 with a guess.
 
+<a id="d40"></a>
 ## D40 - Settled: the clock is read from the exposition, and the PTP level is published by ptpstatus
 
 A sampled value carries the time of the machine that produced it, so whether
@@ -2829,6 +2869,7 @@ and names `ptp_status_vsock` as what adds it. The NTP side stops at chrony's
 own flag and bounds: which source chrony selected is `chronyc tracking`, which
 nothing publishes yet.
 
+<a id="d41"></a>
 ## D41 - Settled: a guest is measured from inside, over the trust the operator installed
 
 `cyclictest` on a hypervisor measures the scheduler a guest waits behind
@@ -2893,6 +2934,7 @@ reads it live from each node's exporter, and the run already carries the
 inventory commit, so what is missing is only the history of a placement
 `seapath-alloc` chooses at every start.
 
+<a id="d42"></a>
 ## D42 - Settled: the interrupt row asks where the process bus interrupts are, not how many reach an isolated CPU
 
 The row read `57 of 227 reach an isolated CPU`, in amber, on every machine,
@@ -2947,6 +2989,7 @@ more than the others is [D36](#d36) undone.
 **What it does not do is write a mask.** The fix for every finding here is an
 inventory edit and a run, which is the whole design.
 
+<a id="d43"></a>
 ## D43 - Settled: the run an action launches is watched over the page that launched it
 
 Almost everything this service does to a machine is a playbook. Standing a
@@ -3015,6 +3058,7 @@ value inside the window and ends past its edge is released outside it, and an
 operator who loses a form that way stops selecting text in these windows
 altogether.
 
+<a id="d44"></a>
 ## D44 - Settled: a navigation inside a release fetches the document and nothing else
 
 Moving between the tabs of this UI was slow for reasons that had nothing to do
@@ -3109,6 +3153,7 @@ done by a panel that says on screen how old what it is showing is. A Pacemaker
 view that looks live and is three minutes old is an operator moving a guest off
 a node that has already failed over.
 
+<a id="d45"></a>
 ## D45 - Settled: the same question is asked once per page, and an operator's reading asks the machines
 
 [D44](#d44) took the cost of navigating out of the browser: a click now fetches
@@ -3212,6 +3257,7 @@ time it takes an operator to move between two tabs and come back with a question
 service had, at one scrape per panel. There is no setting for the other three,
 because there is nothing to turn off: the same input gives the same answer.
 
+<a id="d46"></a>
 ## D46 - Settled: a panel is drawn from what this browser last read, and says so
 
 [D44](#d44) took the assets out of a navigation and [D45](#d45) took the cost of
@@ -3335,6 +3381,7 @@ becoming mountable and unmountable, which is a different shape for this UI than
 the one file per screen it has now. The numbers above say what it would buy: the
 hundred milliseconds that are left.
 
+<a id="d47"></a>
 ## D47 - Settled: a list of runs answers what a list needs, and a page reads each thing once
 
 The Runs page took four seconds on every click, on a node reached through an ssh
@@ -3424,6 +3471,7 @@ kilobytes of HTML. The icon is `static/favicon.svg`, drawn for both palettes
 because it sits in the tab strip, stamped like every other asset and therefore
 fetched once per build.
 
+<a id="d48"></a>
 ## D48 - Settled: a guest's cloud-init seed is built by the role, in this container, and the image carries the tool
 
 A guest whose inventory entry carries a `cloud_init` mapping is created with a
@@ -3748,6 +3796,7 @@ would refuse includes the edit that fixes the guest. The run that would fail on
 it is refused where the consequence is, which is the `seed_buildable`
 precondition of the two deployment entries.
 
+<a id="d49"></a>
 ## D49 - Superseded in part by [D50](#d50): a guest that exists can forget how it was created, and a container cannot
 
 What a guest forgets, what is refused and why a container never forgets still
@@ -3818,6 +3867,7 @@ Pacemaker's systemd agent needs it on every node the resource may run on. The
 entry is read for the whole life of the container, so the Containers page
 offers nothing of the kind. See [D33](#d33).
 
+<a id="d50"></a>
 ## D50 - Settled: the deployment run forgets how it created a guest, and the row deletes the files it came from
 
 [D49](#d49) offered **Forget** as a button and said why the commit should not
@@ -3887,6 +3937,7 @@ Nothing about a machine changes. The commit removes lines a conventional
 control machine would skip for the same reason, and a deleted image is one no
 entry names, so an export of the inventory runs identically from a checkout.
 
+<a id="d51"></a>
 ## D51 - Settled: the console opens on every machine and guest a run reaches
 
 [D19](#d19) served a shell on this node and argued it opened no access the
@@ -3946,6 +3997,7 @@ change. What an operator types on a peer or in a guest is theirs, invisible to
 the inventory and undone by the next run that touches it, which is what the
 panel already says on every open.
 
+<a id="d52"></a>
 ## D52 - Settled: a guest's serial console is `vm-mgr console`, at the end of the console's connection
 
 A guest that crashed, hangs at boot or lost its network does not answer on its
@@ -4041,6 +4093,7 @@ command above, run through node2, answered "Connected to domain 'debian13c1'",
 a guest running on node3.
 
 
+<a id="d53"></a>
 ## D53 - Settled: the backup tool is ported as its four scripts, and its menu is left on the machine
 
 `seapath-ansible` ships a `backup_restore` role, installed on every machine the
@@ -4264,6 +4317,7 @@ same playbooks from a conventional Ansible control machine produces the same
 machines: the seven variables are read by nothing upstream today, so they
 change no convergence, and the backups themselves were never part of one.
 
+<a id="d54"></a>
 ## D54 - Settled: browsing the backups is a read, and a read reaches the thing it reads
 
 The first version asked the backup server through an Ansible run: a generated
@@ -4322,6 +4376,7 @@ they are runs of the upstream scripts, and they are recorded. The line this
 moves is the one between reading and writing, which is where this service has
 always drawn it.
 
+<a id="d55"></a>
 ## D55 - Settled: the backups run on one named member, and every reading asks that one
 
 [D53](#d53) sent the backup plays to `{{ groups['cluster_machines'][0] }}`, the
@@ -4348,6 +4403,7 @@ the file nests its groups, and this service cannot reproduce it faithfully.
 The page says which machine it is. The trust and the room a backup needs are
 that machine's, and an operator preparing them has to know where to look.
 
+<a id="d56"></a>
 ## D56 - Settled: a local volume is declared in the inventory and partitioned by a role
 
 Where the volume is declared is superseded by [D58](#d58): it is given to the
@@ -4412,6 +4468,7 @@ that is declared but not mounted is not offered, because the directories would
 be created on the file system below it and the role would then refuse to mount
 over a directory that is not empty.
 
+<a id="d57"></a>
 ## D57 - Settled: the members' backup keys reach the backup server with a password typed once
 
 Supersedes the last paragraph of [D53](#d53)'s "What it costs", which said the
@@ -4480,6 +4537,7 @@ generates the same key and trusts the same host key. The server's
 `authorized_keys` was never part of a convergence: a site that installed the
 keys by hand ends in the same state, and the page reads it the same way.
 
+<a id="d58"></a>
 ## D58 - Settled: a local volume is given to the run that creates it, and the inventory keeps nothing
 
 [D56](#d56) declared each volume in the machine's
@@ -4534,6 +4592,7 @@ is where the role adds one. A free stretch between two partitions is reported
 with its size and not offered: using it is a judgement about the disk that
 belongs to whoever laid it out, and the role declines to make it.
 
+<a id="d59"></a>
 ## D59 - Superseded in part by [D60](#d60): a software update is the upstream playbook, sent from another machine, and checking is a simulation
 
 An operator wants two answers about the software of the machines: what an
@@ -4616,6 +4675,7 @@ The page draws the last check and says when it was taken. A machine updated
 after that check is marked as such rather than listed with the packages it has
 already installed.
 
+<a id="d60"></a>
 ## D60 - Superseded in part by [D77](#d77): a machine updates itself alone, and finishes its update at boot
 
 [D59](#d59) kept the machine driving the run out of it, because the playbook
@@ -4658,6 +4718,7 @@ counter and what is left in `/boot/efi/seapath_update` beside the snapshot it
 already read, and the page says what an earlier update left undone. After
 updating this machine, the operator checks once the page is back.
 
+<a id="d61"></a>
 ## D61 - Settled: an update reboots a machine only for a kernel, and checks the machines in the same run
 
 Every package but the kernel takes effect when its service restarts, which the
@@ -4731,6 +4792,7 @@ The page reads the installed playbook for `defer_reboot`, as it reads it for
 run of this machine still ends with its reboot, before the check, and the page
 says so.
 
+<a id="d62"></a>
 ## D62 - Settled: a guest's graphic console is its VNC display, relayed at the end of the console's connection
 
 A Windows guest writes nothing useful to a serial port, and [D52](#d52) leaves
@@ -4846,6 +4908,7 @@ guest's self signed certificate, which has no `known_hosts` to be checked
 against. The graphic console covers the case the question came from, a guest
 whose network is down.
 
+<a id="d63"></a>
 ## D63 - Settled: the cluster's journal is read over the SSH path a run takes, bounded, and nothing is stored
 
 [SPEC.md](../SPEC.md) put the journal with Cockpit and with monitoring, and
@@ -4873,7 +4936,8 @@ disk.
 - **A. This service's own API, called on the peer.** Each node exposes its
   journal, and the node the operator is on fans out over HTTP to the others.
   It needs a credential a node holds on its peers, and the only node to node
-  authentication that exists here is the mTLS channel the trust exchange uses.
+  authentication planned here is the mTLS channel of the trust exchange, which
+  is not built.
   It also reads a peer through that peer's container, which is unavailable in
   the case the reading is for.
 - **B. `systemd-journal-upload` to `systemd-journal-remote`.** Shipped to every
@@ -5045,6 +5109,7 @@ router, and the refusals above live there. The fake runner answers from
 recorded journal lines, so the suite reaches no machine, as every other adapter
 does.
 
+<a id="d64"></a>
 ## D64 - Superseded in part by [D65](#d65): a machine serving its exporters behind a collector is read over TLS, on a certificate read over SSH
 
 `deploy_otel_collector` puts one OpenTelemetry collector on each SEAPATH node,
@@ -5095,6 +5160,7 @@ and the TLS half of the client, and the suite exercises both against a real
 HTTPS server holding a real certificate: a fake socket would only assert that
 the tests believe Python verifies it.
 
+<a id="d65"></a>
 ## D65 - Settled: the collector gives way to a proxy, and each exporter keeps its own path
 
 `deploy_otel_collector` became `deploy_metrics_proxy`: one nginx per node that
@@ -5121,6 +5187,7 @@ reading an aggregate, and the scrape window still merges the requests a page
 repeats. A port the proxy has no path for is answered here as a sentence
 rather than sent to an address where nothing listens any more.
 
+<a id="d66"></a>
 ## D66 - Settled: a standalone guest's domain and pinning profile are each one run, ending with a restart when asked
 
 A standalone guest had nothing in place of the Metadata window. Its domain is
@@ -5223,6 +5290,7 @@ Pacemaker bindings fail to import, and the Debian ISO installs them on every
 machine: on ccvadmin, `vm-mgr console` asked `crm_mon` for a cluster the
 machine is not in. `virsh console` is the call its libvirt mode makes.
 
+<a id="d67"></a>
 ## D67 - Settled: the Usage page draws rates from five minutes this service keeps while somebody uses it
 
 An operator looking at a hypervisor asks what it is consuming and which guest
@@ -5355,6 +5423,7 @@ on one machine never reaches a port, and a container on the host's network has
 no traffic of its own, so the bands would not add up to the machine's total.
 Each workload's I/O is in the table under the charts instead.
 
+<a id="d68"></a>
 ## D68 - Settled: a container Pacemaker runs is a workload of `cluster_containers`, and both ways are read
 
 D33 found no role for containers and read the three variables that stood in
@@ -5403,6 +5472,7 @@ containers with it keeps working: nothing here migrates a declaration, which
 is a change of running containers and a run of its own.
 
 
+<a id="d69"></a>
 ## D69 - Settled: a supplier's delivery is installed from its archive, and its site values stay editable
 
 The first supplier to hand over a container workload sent an OCI index for a
@@ -5518,6 +5588,7 @@ image, and nothing here puts them there yet: a password in the versioned
 folder would stay in its history. Which of a run writing it once or a vault in
 the inventory is the right answer is left open.
 
+<a id="d70"></a>
 ## D70 - Settled: the configuration of a workload is the site's, apart from the delivery and from its state
 
 On 2026-09-27 an update of open61850-protect, checked to start again from
@@ -5620,6 +5691,7 @@ needs a free isolated core for a pinned container, and Pacemaker does not
 fail the workload over while it runs, which the page says. Asked for with
 the other two, a reset wins over it and it wins over a restart.
 
+<a id="d71"></a>
 ## D71 - Settled in part, completed by [D73](#d73): the state of a container workload is backed up by the same scripts, and restored by one of its own
 
 A container workload keeps what it writes on the RBD image named after it
@@ -5679,6 +5751,7 @@ the new script, `admin` like a guest's, checked against the listing. A
 collection whose role predates the script is refused before the run rather
 than failing on a machine.
 
+<a id="d72"></a>
 ## D72 - Settled: a workload is removed by its role's `state: absent`, and its entry leaves after the run
 
 D33 refused a removal button: deleting an entry of `upload_extra_files` leaves
@@ -5753,6 +5826,7 @@ one and run from a conventional control machine removes the workload the same
 way, and after the second it no longer mentions it, which is the state the
 role's README describes once a removal is done.
 
+<a id="d73"></a>
 ## D73 - Settled: a backup holds everything a container workload is made of, as it does for a guest
 
 D71 backed up the state of a workload and nothing else, on the reasoning that
@@ -5827,6 +5901,7 @@ the image is a copy the role writes from the inventory, never read back by a
 run: the inventory stays the desired state, and the image carries what the
 inventory was, for the day there is no inventory.
 
+<a id="d74"></a>
 ## D74 - Settled: a gesture about one workload is a run limited to that workload
 
 Every gesture of the Containers page is about one workload: installing a
@@ -5881,6 +5956,7 @@ these gestures and run from a conventional control machine, without the
 variable, goes through every workload and changes nothing on the one the
 limited run reached.
 
+<a id="d75"></a>
 ## D75 - Settled: a node keeps its three hundred newest runs
 
 A run is a directory, and nothing ever deleted one. On ccv1, a bench
@@ -5923,6 +5999,7 @@ in place. `zcat job_events.jsonl.gz | jq` reads them back.
 
 With both, three hundred runs take some 250 MB.
 
+<a id="d76"></a>
 ## D76 - Settled: a run launched while another is going waits in a queue
 
 One run at a time stays the rule, since two convergences of the same
@@ -5975,6 +6052,7 @@ workload. Queued, the commit would stand while its run waits, and a run
 taken out of the queue or dropped by a restart would leave the inventory
 saying a thing no run did.
 
+<a id="d77"></a>
 ## D77 - Settled: the machine driving an update is updated after the others, in the same run
 
 Under [D60](#d60) the machine serving the Updates page was updated alone, in a
@@ -6011,6 +6089,7 @@ can defer the reboot; with an older one this machine is still updated alone.
 
 The page has a box ticking every machine a run can take at once.
 
+<a id="d78"></a>
 ## D78 - Settled: an RBD image is grown by its entry's size, and the role does it
 
 A workload filling its RBD image was grown by hand: `rbd resize` on a member,
@@ -6044,6 +6123,7 @@ growth, recognised by `rbd resize` missing from its tasks since the change
 carries no variable, which would turn the gesture into a green run that did
 nothing.
 
+<a id="d79"></a>
 ## D79 - Settled: the home page is an overview made of the other pages' readings
 
 The first page after signing in was this machine's facts, and a cluster's
@@ -6097,6 +6177,7 @@ The page acts on nothing. Every act stays on its own page, behind its own
 confirmation naming the machines it touches.
 
 
+<a id="d80"></a>
 ## D80 - Settled: an HTTP proxy is the web UI role's variable, and the cluster is read without it
 
 A site whose machines reach the outside only through an HTTP proxy could not
@@ -6123,6 +6204,7 @@ in step with the inventory. So `UrllibMetricsClient` builds its opener with an
 empty `ProxyHandler`, and the registry client is the one that follows the
 environment. `tests/test_http_proxy.py` holds both against real sockets.
 
+<a id="d81"></a>
 ## D81 - Settled: the overview names commissioning while no exporter answers
 
 A sign-in lands on the Overview ([D79](#d79)), and the first sign-in of all
@@ -6155,6 +6237,7 @@ the page has nothing to show. A commissioning that succeeded while nothing
 answers is said as such, so the panel then points at the exporters rather
 than at a step already done.
 
+<a id="d82"></a>
 ## D82 - Settled: a cluster inventory is proposed from the three machines, read over the connection a run makes
 
 A standalone machine has had its inventory proposed since first boot (section
@@ -6260,6 +6343,7 @@ the first replication to the two others is refused as diverged and needs
 Force. Then `seapath_setup_main` converges the three from this inventory, as
 it would from any control machine. The page says both.
 
+<a id="d83"></a>
 ## D83 - Settled: the link probe, the one generated play that changes a link's state in order to read it
 
 On a machine fresh from the ISO the ring ports are administratively down.

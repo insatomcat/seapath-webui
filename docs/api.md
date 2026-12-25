@@ -33,8 +33,8 @@ named after what it does, and redirects to it.
 ## Conventions
 
 - Base path `/api/v1`. JSON in, JSON out, RFC 3339 timestamps in UTC.
-- Session cookie plus `X-CSRF-Token` for the browser, `Authorization: Bearer`
-  for automation.
+- Session cookie plus `X-CSRF-Token`, for the browser and for a script alike:
+  a script signs in with `POST /auth/login`. There is no API token.
 - Errors are `{"error": {"code": "...", "message": "...", "detail": {...}}}`
   with a stable `code`. The message is written for the operator.
 - Anything that launches a playbook returns `202` with `{"run_id": "..."}`.
@@ -46,8 +46,7 @@ named after what it does, and redirects to it.
   "zero" must never look alike.
 - The CSRF token is required on every unsafe method that carries a session
   cookie. It is handed to the browser in a readable `seapath_csrf_<suffix>`
-  cookie and echoed in `X-CSRF-Token`. A bearer authenticated call carries no
-  ambient authority and is exempt.
+  cookie and echoed in `X-CSRF-Token`.
 - Both cookies, `seapath_session_<suffix>` and `seapath_csrf_<suffix>`, carry a
   suffix that identifies the node. Cookies are scoped by host and path and
   never by port, so an operator holding an ssh tunnel to each of two clusters
@@ -59,25 +58,6 @@ named after what it does, and redirects to it.
 `GET /healthz`, outside `/api/v1` and outside the schema, answers without a
 session and says nothing about the machine. It exists for the container's own
 supervision, not for operators.
-
-## Availability by milestone
-
-Implemented at **M0**: the authentication endpoints except `/auth/tokens`, and
-the whole read only node view.
-
-Implemented at **M1**: the whole of `/inventory`, `/playbooks`, `/runs`, and
-`GET /trust/relations` with `DELETE /trust/relations/{comment}`. Everything else
-is specified here and arrives with the milestone that needs it, so the shape is
-settled before the code.
-
-`/collection` arrives with M1 as well, once the collection stopped being
-something only an image could carry.
-
-Two endpoints exist that this document did not list, both added because the UI
-needed them and both read only: `POST /inventory/preview`, which returns the
-diff committing a candidate would produce without committing it, and
-`GET /playbooks`, which reports each catalogue entry together with whether this
-node can run it right now.
 
 ## Roles
 
@@ -101,7 +81,6 @@ decide to restart.
 | POST | `/auth/login` | PAM authentication, sets the session cookie |
 | POST | `/auth/logout` | Invalidate the session |
 | GET | `/auth/me` | User, role, node name, cluster state |
-| GET POST DELETE | `/auth/tokens` | API tokens, admin only, secret returned once |
 
 `/auth/login` answers `401 invalid_credentials` identically whether the account
 does not exist or the password is wrong, so the endpoint does not enumerate the
@@ -138,11 +117,15 @@ The heart of the API. See [inventory.md](inventory.md).
 | GET | `/inventory/diff?from=&to=` | Diff between two commits, or between the working copy and HEAD. `from` and `to` are any name git has for a commit, and anything else is a 404 `unknown_commit` |
 | GET | `/inventory/history` | Commits with author, message, timestamp |
 | POST | `/inventory/revert/{commit}` | Create a revert commit, does not apply it. `409 revert_failed` where a later commit changed the same lines, and nothing is written |
-
+| POST | `/inventory/preview` | The diff committing a candidate would produce, as `text/x-diff`. Commits nothing |
 | POST | `/inventory/import` | Replace the inventory with one the operator brought, committed whole |
 | POST | `/inventory/raw/check` | Parse, validate and ask Ansible about a whole file, committing nothing |
 | POST | `/inventory/raw/assist` | What this service has to say about a file being typed: a variable nothing reads, meaning neither the installed collection, nor Ansible itself, nor a `{{ }}` in the file, with the name that was probably meant when one is close, and a variable written where nothing will read it, a guest's on a machine or a machine's on a guest entry. `roles_read` says whether the collection could be read at all, and the unknown half is skipped when it could not. Remarks rather than findings: none of them refuses a commit, and `validate()` never sees them. Asked only when the assistant switch on the page is on |
 | PUT | `/inventory/raw` | Commit the file as the operator typed it, `If-Match` on the commit hash, compared when the commit is made: of two saves from the same reading, one is committed and the other answers `409 stale_write` |
+| GET | `/inventory/discovery` | What hardware discovery proposes for this node, never committed automatically |
+| GET | `/inventory/proposed` | The standalone inventory this machine would write about itself, rendered on demand and committed by nobody |
+| GET | `/inventory/export` | The repository as a tarball, for a site that wants a real control machine |
+| GET | `/inventory/vocabulary` | What the variables of a SEAPATH inventory are, one entry each: the shape, where it is written, the role that reads it, its default, an example from the reference inventories, whether a form of this service writes it, and what goes wrong when it is absent or wrong. Two halves: `reviewed` of them were read off a role or a reference inventory by a human and are curated the way `references.KNOWN` is, and behind them come the variables the collection installed on this node declares, carrying what its role READMEs and `defaults` files say and marked `reviewed: false`. So the answer follows the collection a site installed rather than a release of this service, and a node with no collection answers with the curated half alone. `scope` narrows it to `host`, `group` or `guest` |
 
 `GET /inventory/proposed` is the seed of first boot, offered again at any
 time. The page puts it in the editor as an unsaved candidate, so a machine
@@ -175,10 +158,6 @@ for, is refused with `409 refused_write` whose detail names what it protected.
 See [inventory.md](inventory.md#editing-one-without-rewriting-it). The page
 writes whole files through `PUT /inventory/raw`, where the same file the
 operator typed is what gets committed.
-| GET | `/inventory/discovery` | What hardware discovery proposes for this node, never committed automatically |
-| GET | `/inventory/proposed` | The standalone inventory this machine would write about itself, rendered on demand and committed by nobody |
-| GET | `/inventory/export` | The repository as a tarball, for a site that wants a real control machine |
-| GET | `/inventory/vocabulary` | What the variables of a SEAPATH inventory are, one entry each: the shape, where it is written, the role that reads it, its default, an example from the reference inventories, whether a form of this service writes it, and what goes wrong when it is absent or wrong. Two halves: `reviewed` of them were read off a role or a reference inventory by a human and are curated the way `references.KNOWN` is, and behind them come the variables the collection installed on this node declares, carrying what its role READMEs and `defaults` files say and marked `reviewed: false`. So the answer follows the collection a site installed rather than a release of this service, and a node with no collection answers with the curated half alone. `scope` narrows it to `host`, `group` or `guest` |
 
 ### The folder around the inventory
 
@@ -395,7 +374,7 @@ is where this service answers "who changed what, and when".
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/node` | Hostname, distro, kernel, uptime, mode, role, collection version, inventory commit applied |
+| GET | `/node` | Hostname, distro, kernel, uptime, mode, collection version, version of this service |
 | GET | `/node/update` | Which version of this service the inventory names for this machine (`seapath_webui_image`), which version is answering, and whether an apply would replace it. `behind` says the inventory names a version below the one answering, which a machine reaches when its moving tag was pulled again after the seed pinned it: an apply would then go back, and the UI offers to pin the version answering instead. A reference pinned by digest carries no version, and the answer says so rather than guessing. The seed writes that variable from the quadlet the machine boots on, so a node nobody has edited already names a version. See [D23](decisions.md#d23) |
 | GET | `/node/update/latest` | The highest version the registry holds for the image this machine's reference names, next to the version the inventory pins. `newer` is set only when that version is above the pinned one and not below the one answering. One HTTPS GET to that registry, and nothing else. A node with no route to one answers with a sentence saying so, which is a supported state here |
 | POST | `/node/update` | Write a version as the image tag of every machine that names one, keeping each machine's repository. The tag is written on the group that already carries the variable when the pin covers every machine of that group and they pull from one repository, and the host lines repeating it are removed, so the file names the version once. `admin`. A commit in the inventory and nothing more: the answer names the playbook that applies it, and applying it is a run an operator confirms like any other. See [D23](decisions.md#d23) |
@@ -409,7 +388,6 @@ is where this service answers "who changed what, and when".
 | GET | `/vms/displays` | Which guests have a VNC display: a cluster guest's from the domain XML Ceph holds, a standalone guest's from `virsh dumpxml` on its machine |
 | GET | `/cluster` | The Pacemaker cluster as its coordinator reports it: members with their statuses and votes, resources with the node each runs on, their roles and their failure counts, location constraints, Corosync quorum and ring errors, fencing, SBD devices, and when the CIB last changed. `reach` lists every machine that was asked and what it answered: the members of `cluster_machines`, or every machine of a file that names none, since no other machine runs the exporter. Read from each node's `ha_cluster_exporter`. See [D29](decisions.md#d29) |
 | GET | `/storage` | The Ceph cluster as its active manager reports it: health with the checks Ceph itself is raising, raw and used capacity, monitors and their quorum, managers, OSDs with host, device class, usage and latency, pools, and placement group states. `available: false` with a sentence when the cluster has no Ceph, which is a supported configuration |
-| GET | `/conformance` | Result of the last check run per host, and its age |
 | POST | `/cluster/resources/{name}/refresh` | Clear one resource's operation history, failures included, and ask Pacemaker to probe it again: `crm resource refresh <name>` on a cluster member, as a run. `operator`. 202 with the `run_id` to watch, `404 unknown_resource` for a name the cluster does not report, `409 no_cluster` when none answered. See [D29](decisions.md#d29) |
 | POST | `/cluster/resources/refresh` | The same, for every resource on every node: `crm resource refresh` with nothing named. `operator`. It costs a probe per resource per node, so it is the larger of the two and the page says so |
 | POST | `/cluster/resources/{name}/move` | Ask Pacemaker to run a resource on a named node: `crm resource move <name> <node>` on a cluster member, as a run. Body `{"node": "elabo1"}`. `operator`. It writes the `cli-prefer-<name>` constraint, the object an older `vm_manager` made of `preferred_host` with the same command. Where the rule a deployment wrote from `preferred_host` (`seapath-preferred-<name>`, infinite) names another node, the run also runs `crm resource ban <name> <that node>`, which writes `cli-ban-<name>-on-<node>`: the two infinite scores would otherwise tie, and Pacemaker keeps a tied resource where it runs. `banned` in the answer names that node, empty where nothing is banned. `404 unknown_resource`, `404 unknown_node` for a machine the cluster does not report, `409 node_in_standby`, `409 already_there` for the node the resource is already running on, which Pacemaker refuses to move it to and which is `preferred_host` in the inventory rather than a move, `409 resource_pinned` for a guest `pinned_host` holds, `409 resource_is_cloned`, `409 no_cluster`. See [D34](decisions.md#d34) |
@@ -489,8 +467,8 @@ the table would be wrong:
   members. `corosync.conf` is on every machine that installs the Debian
   package, configured or not, so it answers nothing. `mode` is a fact about the
   machine and says nothing about the inventory.
-- `role`, meaning hypervisor or observer, comes from the inventory and is
-  therefore `null` until M1.
+- `role`, meaning hypervisor or observer, and `inventory_commit` are `null`:
+  nothing fills them yet.
 
 `/node/cpu` reports a busy ratio per CPU measured between two polls, not an
 average since boot. The first call after a start returns `null`, which is
@@ -753,15 +731,13 @@ See [cluster-join.md](cluster-join.md).
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/trust/invitations` | Generate the join blob with its one time token, admin only. The first call also creates the cluster CA on this node, which becomes the founder |
-| POST | `/trust/join` | Consume a blob pasted on the joining node |
 | GET | `/trust/relations` | Established relations, per direction, with their key fingerprints. `409 missing_account` where the `ansible` account this service drives does not exist, which is a machine that was not installed from the SEAPATH ISO |
 | GET PUT DELETE | `/trust/site-key` | The site key this node holds so it can reach the other machines. The material goes in and never comes back out; only type and fingerprint are reported |
 | GET | `/trust/public-key` | The lines a guest's account needs for a run from this node to log in, for the operator to paste or for a seed to carry. `public_key`, `fingerprint` and `comment` are this node's own key; `keys` lists every key a run offers, `kind` `node` then `site` where a site key is uploaded, each with its `line` and `fingerprint`; `account` is the one runs connect as. ssh offers the site key first, and either line is enough. `viewer` |
 | POST | `/trust/host-keys/scan` | Read host keys with `ssh-keyscan` and report their fingerprints. Writes nothing |
 | GET POST | `/trust/host-keys` | The peer host keys an operator accepted, and accepting more |
 | DELETE | `/trust/host-keys/{address}` | Forget one machine's host keys |
-| DELETE | `/trust/relations/{peer}` | Revoke, both directions, and drop the member certificate |
+| DELETE | `/trust/relations/{comment}` | Revoke a relation: remove the line that carries this comment from the `authorized_keys` of this machine, and no other line. `admin`. The one relation there is today is this node's with itself, which the next start provisions again |
 
 ## VMs
 
@@ -1019,8 +995,9 @@ written into the run's own staged tree and the run is otherwise ordinary, with
 the same lock, the same event stream and the same record, so the answer is a
 `202` and a `run_id` that the Runs page shows. See [D30](decisions.md#d30).
 
-The lock is worth stating: one run at a time per cluster covers these too, so a
-start is refused while a convergence is going, with `409 run_in_progress`.
+The lock is worth stating: one run at a time per node covers these too, so a
+start is refused while a convergence launched from this node is going, with
+`409 run_in_progress`.
 
 `name` is checked against the guests this node knows about, the declared ones
 and the ones Pacemaker reports, and an unknown one is `404 unknown_guest`. The
@@ -1074,15 +1051,6 @@ Keys are checked against `^[A-Za-z0-9_.-]{1,128}$` and values are capped at
 Every `rbd` invocation is `argv`, a list, so no shell parses it, and every
 write is one `audit_event` line naming the guest, the key, the user and whether
 anything moved.
-
-### Still to come
-
-| Method | Path | Description |
-|---|---|---|
-| GET | `/vms/{name}` | Detail, XML, placement |
-| POST | `/vms/{name}/migrate` | Cluster only |
-| GET POST | `/vms/{name}/snapshots` | List, create |
-| POST | `/vms/{name}/snapshots/{id}/rollback` | |
 
 ## Containers
 
@@ -1230,7 +1198,7 @@ with, and nothing in this container has it. So this node's key reaches the
 `sudo` there reaches the server. The second hop carries `BatchMode=yes` and a
 connect timeout on top of the site's own `remote_shell`, because a prompt on a
 connection with no terminal waits for good: that is what the first version did,
-while holding the cluster's run lock. See [D54](decisions.md#d54).
+while holding the run lock. See [D54](decisions.md#d54).
 
 **A restore is checked against that listing before it is launched.** The guest,
 the full backup and the date are all matched against what the server last held,
@@ -1247,7 +1215,7 @@ page asks the question instead, naming what is about to be erased. A full
 backup purges the snapshots of every image it exports, which retires the
 increments of the previous backup, and that is in the confirmation.
 
-**A backup holds the cluster's run lock for as long as it takes.** It is not
+**A backup holds this node's run lock for as long as it takes.** It is not
 carved out of the one run at a time rule: a backup reads every image of the
 pool and pushes the result off the cluster, which is exactly the kind of act
 that should not overlap a convergence. Cancel on the run is the way out.
@@ -1381,16 +1349,3 @@ end of its link carries that workload's, which the workload's own row reports.
 A port is an interface whose address the hardware came with,
 `node_network_address_assign_type` 0. A guest's tap device is a workload's end
 whatever its name, since libvirt names it in the guest's own series.
-
-## Internal
-
-Under `/api/v1/internal`, mutual TLS with a certificate issued by the cluster
-CA, absent from the browser facing schema.
-
-| Method | Path | Description |
-|---|---|---|
-| POST | `/internal/trust/csr` | Sign a member CSR, token authenticated, the one endpoint reachable without mTLS |
-| POST | `/internal/trust/ssh-key` | Install a peer's SSH public key for the `ansible` account |
-| DELETE | `/internal/trust/ssh-key/{fingerprint}` | Remove it |
-| GET POST | `/internal/inventory` | Fetch from, or push to, a member |
-| GET | `/internal/node/*` | Read only mirrors used by the cluster wide views |

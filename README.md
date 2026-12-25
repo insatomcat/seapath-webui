@@ -439,7 +439,7 @@ alike, by name. **Back up everything** exports the RBD images of every selected
 guest and workload as qcow2, with their metadata and the container images the
 workloads run, and rsyncs them to the backup server. **Back up the changes**
 exports the RBD diffs since the latest snapshot into the same directory. Each
-is a run on one named member, under the cluster's run lock, and its
+is a run on one named member, under this node's run lock, and its
 confirmation names what it erases, since a full backup purges the snapshots of
 a guest's images. The guests and the workloads keep running throughout. Where the `/etc/backup-restore.conf` of a machine, which its menu
 still reads, says something else than the inventory, the page names the

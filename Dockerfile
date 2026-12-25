@@ -209,10 +209,6 @@ ARG COLLECTION_VERSION=unknown
 ENV SEAPATH_WEBUI_COLLECTION_VERSION=${COLLECTION_VERSION} \
     SEAPATH_WEBUI_COLLECTIONS_PATH=/opt/ansible/collections
 
-# M2 adds the runtime plane: libvirt0, the vm_manager package and the Ceph
-# client libraries. Absent here because M1 runs no VM operation, and an unused
-# dependency tree in an image is only its CVEs.
-
 COPY packaging/pam/seapath-webui /etc/pam.d/seapath-webui
 
 # The host's accounts, reached through the read only /etc the quadlet mounts at

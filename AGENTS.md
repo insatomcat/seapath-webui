@@ -86,7 +86,7 @@ app/
                      containers consume
   console/           the shell this node serves over its own SSH path
   inventory/         git repository, schema, validation, discovery, forms
-  trust/             invitations, CSR signing, SSH key provisioning, revocation
+  trust/             SSH key provisioning, the site key, host keys, revocation
   runs/              ansible-runner driver, event stream, artefacts
   services/          node.py, realtime.py, cluster.py, storage.py, vms.py,
                      containers.py, backup.py, software.py, usage.py
@@ -143,11 +143,12 @@ place, and lets a test replay recorded output.
   generated inventory must be equivalent to the hand written example, because
   that equivalence is the product claim.
 - Validation: one test per rule, both the accepting and the refusing case.
-- Trust: the generated `authorized_keys` line byte for byte, fingerprint
-  mismatch, expired and replayed tokens, and revocation removing exactly the
-  intended keys. One test must start from an `authorized_keys` containing the
-  ISO's site key and assert it is still there, untouched, after provisioning and
-  after revocation.
+- Trust: the generated `authorized_keys` line byte for byte, and revocation
+  removing exactly the intended keys. One test must start from an
+  `authorized_keys` containing the ISO's site key and assert it is still there,
+  untouched, after provisioning and after revocation. Fingerprint mismatch,
+  expired and replayed tokens join them with the exchange of
+  `docs/cluster-join.md`, once it is built.
 - Runs: the exact `ansible-runner` invocation for each exposed playbook, and the
   mapping from Ansible events to the progress model, including a run that is
   interrupted without a final status.

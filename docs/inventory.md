@@ -267,13 +267,12 @@ Four things have to be true of what lands there:
   file references are computed from them, and a save through the value API
   touches only the lines it changes.
 
-One limit of M1 is worth knowing before importing a cluster inventory: a run
-plays every host the playbook's own pattern matches, which is every machine of
-the file for the commissioning path, while M1 only provisions the trust between
-this node and itself. Applying
-against the other machines fails on them, as unreachable, until the trust mesh
-of [cluster-join.md](cluster-join.md) exists at M3. Importing, reading and
-editing all work today.
+One thing is worth knowing before importing a cluster inventory: a run plays
+every host the playbook's own pattern matches, which is every machine of the
+file for the commissioning path, while this service only provisions the trust
+between this node and itself. Applying against the other machines fails on them,
+as unreachable, until this node holds the site key and their host keys: see
+[cluster-join.md](cluster-join.md#2b-before-the-handshake-exists-the-site-key).
 
 The repository is an ordinary git repository, so a remote survives the clone.
 Nothing pushes or pulls it by itself: replication towards the other machines of

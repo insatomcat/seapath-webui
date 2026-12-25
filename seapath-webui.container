@@ -1,8 +1,8 @@
 # Copyright (C) 2026, RTE (http://www.rte-france.com)
 # SPDX-License-Identifier: Apache-2.0
 #
-# Installed to /etc/containers/systemd/. Templated by the
-# seapath_webui role at M5, and shipped as is by the ISO before that.
+# Installed to /etc/containers/systemd/, as is by the ISO, then from its own
+# template by the seapath_webui role.
 #
 # Note how small the host surface is. The configuration plane goes out over
 # SSH, even to the local node, so no host configuration is ever written from
@@ -44,8 +44,8 @@ Volume=/var/lib/seapath-webui:/var/lib/seapath-webui:rw
 # `collections/`, and it takes over from the one the image ships as soon as it
 # holds one. No mount of its own and no new host surface: a corrected playbook
 # reaches a node as a file, with no registry to reach and no image to build.
-# The root is chosen at start, so installing one takes a restart of this
-# service. See D23 in docs/decisions.md.
+# The next run executes it, with no restart of this service. See D23 in
+# docs/decisions.md.
 
 # Trust material, from M1: where this node's own key and the peer keys are
 # installed for the `ansible` account. Templated by the role from the account's

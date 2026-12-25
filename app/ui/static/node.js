@@ -114,7 +114,6 @@
       ["Kernel", text(node.kernel_release)],
       ["Uptime", duration(node.uptime_seconds)],
       ["SEAPATH collection", text(node.collection_version)],
-      ["Applied inventory commit", text(node.inventory_commit, "none yet")],
     ]);
   }
 

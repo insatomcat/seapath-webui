@@ -5,6 +5,10 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # seapath-webui - specification
 
+This is the design the service is built towards. A passage marked **planned,
+not implemented** describes a part no code answers for yet. What exists is in
+[docs/api.md](docs/api.md), which a test holds to the service.
+
 ## 1. Problem
 
 A SEAPATH deployment needs an Ansible control machine and a hand written
@@ -34,8 +38,8 @@ Four responsibilities, and nothing else:
 1. **Hold and edit the inventory.** A git repository replicated across the
    nodes, edited as the folder of files it is, exportable at any time.
 2. **Broker trust between nodes,** so that any node can act as the Ansible
-   control machine for the others. A manual secret exchange, Proxmox style,
-   bootstraps it.
+   control machine for the others. The site key an operator uploads does it
+   today. A manual secret exchange, Proxmox style, is planned to replace it.
 3. **Run the upstream playbooks** with `ansible-runner`, and turn their event
    stream into something an operator can read.
 4. **Expose the runtime plane,** meaning starting, stopping and migrating VMs,
@@ -53,7 +57,8 @@ Proxmox clone:
 - **The fourth machine stays possible.** It clones the same repository. Nothing
   in this design forbids it, and a site that wants one keeps it.
 - **Conformance becomes visible.** A cluster can be checked against its
-  inventory. Proxmox cannot answer that question at all.
+  inventory. Proxmox cannot answer that question at all. The real time tuning
+  is checked today; a view of the whole inventory is planned, not implemented.
 
 ## 3. Scope
 
@@ -62,7 +67,8 @@ Proxmox clone:
 - Node local HTTPS service on every SEAPATH machine, shipped in the ISO.
 - An editor over the inventory folder, seeded by hardware discovery on first
   boot.
-- The trust exchange that lets nodes drive each other.
+- The trust exchange that lets nodes drive each other. Planned, not
+  implemented: see section 6.
 - Running the upstream playbooks, with progress, logs, and history.
 - Read only observation of what a node **is**: its hardware, its identity and
   its cluster membership, which is what an inventory is written against.
@@ -84,7 +90,9 @@ Proxmox clone:
   container, plus `cyclictest` inside one guest the operator has made reachable,
   which is what the application in that guest actually waits for. See D24 and
   D41 in [decisions.md](docs/decisions.md).
-- VM runtime operations through `vm_manager`.
+- VM runtime operations through the upstream modules, `cluster_vm` over
+  `vm_manager` on a cluster and `community.libvirt.virt` on a standalone
+  machine, called on the hypervisor by a run.
 - The backups the `backup_restore` role already takes, of the guests and of
   the state of the container workloads (D71). Its scripts take
   every value as an argument, so the seven settings live in the inventory and a
@@ -163,10 +171,12 @@ target deployment.
    it would use for any other node. A standalone machine is configured by
    Ansible, exactly like a cluster one, which is why the self trust is
    provisioned at first boot and not at cluster formation.
-4. **Exchange the secret.** On node A, "Add a node" produces a blob. On node B,
-   paste it. The two services authenticate each other, then provision the SSH
-   trust between the `ansible` accounts of both nodes, in both directions,
-   without further copying by hand.
+4. **Let one node reach the others.** The operator uploads the site key, whose
+   public half the ISO put on every machine, and accepts the host key of each
+   machine after comparing its fingerprint. Planned, not implemented: an
+   exchange in its place, where "Add a node" on node A produces a blob and
+   node B takes it, and the two services provision the SSH trust between the
+   `ansible` accounts of both nodes, in both directions.
 5. **Form the cluster.** The inventories merge into one, the operator fills the
    cluster network fields, and applies. The service runs
    `cluster_setup_ha.yaml` from the node the operator is on, against the three
@@ -191,25 +201,26 @@ target deployment.
 |  seapath-webui (container, one per node)         |
 |                                                  |
 |  inventory service  -> git repo, replicated      |
-|  trust service      -> SSH mesh between nodes    |
+|  trust service      -> keys and host keys        |
 |  run service        -> ansible-runner            |
-|  runtime service    -> vm_manager                |
+|  runtime service    -> one task runs             |
 |  read services      -> what this machine is      |
 +--------------------------------------------------+
-     |  SSH as the `ansible` user, sudo         |  local sockets
+     |  SSH as the `ansible` user, sudo         |  reads only
      v                                          v
-  every node of the cluster, including      libvirt, ceph,
-  the local one                             /sys (read)
+  every node of the cluster, including      the exporters of every
+  the local one                             node (HTTP), Ceph, /sys
 ```
 
 The service reaches **every** node over SSH, including the machine it runs on,
 because the inventory sets `ansible_connection: ssh` for all hosts. The
 consequence is worth stating plainly: the configuration plane never writes to
-the host filesystem from inside the container. The container needs the libvirt
-socket and the Ceph configuration for the runtime plane, and a read only `/sys`
-and `/dev/disk` to describe its own hardware. It does not need to be
-privileged, and it needs no route to the host's systemd, its bus or its
-journal.
+the host filesystem from inside the container. The runtime plane goes the same
+way: starting a guest is a run of one task, on the machine that holds it. The
+container needs the Ceph configuration, to read the images and the metadata of
+the guests, and a read only `/sys` and `/dev/disk` to describe its own hardware.
+It runs without `--privileged`, and with no route to libvirt, to the host's
+systemd, to its bus or to its journal.
 
 ### 5.2 Two planes
 
@@ -218,7 +229,7 @@ Mixing them is the mistake Proxmox made and that this design refuses.
 | Plane | Contents | Nature | Where the truth lives |
 |---|---|---|---|
 | Configuration | network, RT tuning, cluster membership, Ceph topology, hardening, defined VMs | declarative, converges | the inventory |
-| Runtime | start, stop, migrate, snapshot, console | imperative, ephemeral | Pacemaker, libvirt and systemd |
+| Runtime | start, stop, move, console, and snapshots, which are planned | imperative, ephemeral | Pacemaker, libvirt and systemd |
 
 A start button has nothing to do in an inventory. An OVS bridge has nothing to
 do behind an imperative API call. `vm_manager` already draws roughly this line.
@@ -246,8 +257,10 @@ wall of text.
   ends with a reboot of every machine, including the one running the playbook,
   and the network roles can cut the connection under the process. The UI warns
   before launching those, and offers to relaunch after the reboot.
-- One run at a time per cluster, enforced by a lock. Two operators on two nodes
-  must not converge the same machines concurrently.
+- One run at a time per node, enforced by a lock. The lock is a file of the node
+  that launches the run, so two operators on two nodes can converge the same
+  machines at once, and a site launches its runs from one node. A lock the
+  whole cluster sees is planned, not implemented.
 - `any_errors_fatal = True` means a single host failure aborts everything. The
   run view shows which hosts were done, which were not, and what to do next.
 
@@ -270,16 +283,19 @@ Specified in [docs/cluster-join.md](docs/cluster-join.md). Summary:
   role sets `PermitRootLogin no`, `PasswordAuthentication no` and
   `AuthenticationMethods publickey`, so a root based trust would break on the
   first hardened machine. The inventories already assume `ansible_user: ansible`.
-- One manual paste per added node bootstraps mutual authentication between the
-  two services. The SSH keys are then exchanged automatically over that
-  authenticated channel, in both directions. Two pastes for a three node
-  cluster, and no six way key ceremony.
-- The trust is **permanent and restricted**: `from=` limited to the cluster
-  administration addresses, `restrict` options, one dedicated key pair per
-  direction, and every use audited. It is not command restricted, because
-  Ansible legitimately needs arbitrary root, and pretending otherwise would be
-  security theatre.
-- The mesh is full, not star shaped. `cluster_remove_machine.yaml` runs from a
+- **Today** a node has a trust relation with itself, provisioned at every start,
+  and reaches the others with the site key an operator uploads, after accepting
+  each machine's host key by its fingerprint.
+- **Planned, not implemented:** one manual paste per added node bootstraps
+  mutual authentication between the two services. The SSH keys are then
+  exchanged automatically over that authenticated channel, in both directions.
+  Two pastes for a three node cluster, and no six way key ceremony.
+- The trust is **permanent and restricted**: `from=` limited to the
+  administration addresses, `restrict` options, and one dedicated key pair per
+  direction once the exchange exists. It carries no command restriction,
+  because Ansible legitimately needs arbitrary root, and pretending otherwise
+  would be security theatre.
+- The planned mesh is full, not star shaped. `cluster_remove_machine.yaml` runs from a
   surviving node to evict a dead one, so a single designated control node would
   mean losing the ability to repair when that node is the one that failed.
 
@@ -299,16 +315,20 @@ archives, live in a store beside the repository that git does not carry.
 ## 8. Security
 
 - HTTPS only on port 8006, self signed certificate generated at first boot, the
-  fingerprint printed on the console. It is what the operator verifies and what
-  the trust exchange pins.
+  fingerprint printed on the console. It is what the operator verifies.
 - Users authenticate through PAM against local Unix accounts. Roles by group:
-  `seapath-admin`, `seapath-operator`, `seapath-viewer`. Automation uses bearer
-  tokens, node local, revocable.
-- Node to node calls use mutual TLS against a cluster CA. The CA is created when
-  a node issues its **first invitation**, not when the cluster is formed: the
-  trust handshake happens before `cluster_setup_ha.yaml` has ever run, so a CA
-  created at cluster formation would not exist when it is first needed. The SSH
-  mesh is provisioned over that channel and never over an unauthenticated one.
+  `seapath-admin`, `seapath-operator`, `seapath-viewer`. A script signs in the
+  way a browser does.
+- The services of two nodes never call each other. What one node does on another
+  goes over SSH, as a run does.
+- **Planned, not implemented:** bearer tokens for automation, node local and
+  revocable.
+- **Planned, not implemented:** node to node calls over mutual TLS against a
+  cluster CA. The CA is created when a node issues its **first invitation**, not
+  when the cluster is formed: the trust handshake happens before
+  `cluster_setup_ha.yaml` has ever run, so a CA created at cluster formation
+  would not exist when it is first needed. The SSH mesh is provisioned over that
+  channel and never over an unauthenticated one.
 - Audit: every inventory commit carries the authenticated user, every run
   records who launched it, and both are exported to the journal. `git log` is
   the configuration audit trail, which is a better answer than any UI log.
@@ -361,13 +381,15 @@ cluster holds one. See D33.
 
 **M3 - cluster.** Trust exchange, inventory merge and replication, cluster
 network forms, `cluster_setup_ha.yaml` and the rest of the cluster playbooks,
-cluster wide views, node removal.
+cluster wide views, node removal. The trust exchange is what is left, and the
+site key stands in for it: see [docs/cluster-join.md](docs/cluster-join.md).
 
 **M4 - Ceph.** Disk inventory and selection feeding `ceph_osd_disks`, cluster
 network fields for `cephadm_network`, and `cluster_setup_cephadm.yaml`.
 
 **M5 - integration.** Ansible role `seapath_webui`, ISO integration,
-conformance view based on periodic check runs.
+conformance view based on periodic check runs. The conformance view is planned,
+not implemented.
 
 ## 11. Risks
 
@@ -375,6 +397,6 @@ conformance view based on periodic check runs.
 |---|---|
 | A UI apply restarts services under live VMs | Confirmation naming the impacted machines, preview where it is honest, and a catalogue that flags what each playbook disrupts |
 | The inventory diverges between nodes | An explicit push over the SSH path a run uses, refused when it would lose commits, the commit each machine holds read from the machine itself, and the commit hash recorded on every run |
-| The SSH mesh becomes the weak point of a hardened site | `ansible` user rather than root, `from=` restriction, per direction keys, revocation from the UI, and audit |
+| The SSH mesh becomes the weak point of a hardened site | `ansible` user rather than root, `from=` restriction, and revocation from the UI. Keys per direction come with the exchange |
 | A run dies with the machine it converges | Idempotent re-run, artefacts persisted, and explicit warnings on the playbooks that reboot |
 | Scope creep towards a Proxmox clone | Section 2 is binding. The UI edits the inventory and runs playbooks. Anything that mutates a machine directly is a design bug |

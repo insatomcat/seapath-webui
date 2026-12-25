@@ -107,8 +107,7 @@ class CsrfMiddleware(BaseHTTPMiddleware):
     """Reject unsafe requests that ride on a session cookie without a token.
 
     The check only applies when a session cookie is present, which is what
-    makes the login request itself possible. A bearer authenticated call from
-    M1 on carries no ambient authority and is not affected.
+    makes the login request itself possible.
     """
 
     async def dispatch(
