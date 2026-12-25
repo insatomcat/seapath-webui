@@ -14,6 +14,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+import pytest
+
 from app.cluster.fake import FakeMetricsClient
 from app.core.auth import (
     DevAuthenticator,
@@ -210,3 +212,32 @@ def test_each_reading_asks_the_port_its_own_exporter_listens_on(
     assert application.state.realtime_service._pool._port == 9100
     assert application.state.cluster_service._port == 9664
     assert application.state.storage_service._port == 9283
+
+
+def test_the_unit_is_compared_with_the_role_the_next_run_would_play(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The quadlet hands the signature over in the environment. The collection a
+    # site installed wins over the image's, for this as for a run.
+    monkeypatch.setenv("SEAPATH_WEBUI_UNIT_ROLE", "f" * 64)
+    signed = Settings().unit_role
+    assert signed == "f" * 64
+    site = write_fake_collection(tmp_path / "site")
+    role = site / "ansible_collections/seapath/ansible/roles/seapath_webui"
+    for name, content in (
+        ("defaults", "---\n"),
+        ("templates", "Environment=SEAPATH_WEBUI_UNIT_ROLE=\n"),
+        ("vars", "---\n"),
+    ):
+        (role / name).mkdir(parents=True, exist_ok=True)
+        file = "seapath-webui.container.j2" if name == "templates" else "main.yml"
+        (role / name / file).write_text(content)
+
+    application = create_app(
+        settings=settings.model_copy(
+            update={"site_collections_dir": site, "unit_role": signed}
+        ),
+        session_secret=b"test-secret",
+    )
+
+    assert application.state.update_service.state().unit_outdated is True

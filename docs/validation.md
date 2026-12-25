@@ -413,6 +413,7 @@ checklist below is what remains, on the machines themselves.
 | 2 | `ansible-inventory --list` on the committed file gives every machine the new reference, and gives the guests what it gave them before | The resolver agrees with Ansible on the fixtures, and this is the file that matters | Passed on 2026-12-25 on the commit that pinned 0.3.265 on the `ccv` cluster, read from its exported repository with ansible-core 2.21.5: the four machines have the new reference, and nothing else moved on any of the eleven hosts it lists |
 | 3 | The apply that follows replaces the service on all four machines, and each one then reports the pinned version as the one answering | The run reaches the machines over SSH, and the last of them is the one recording the run | Pending |
 | 4 | An inventory this service seeded, with the variable on the machine and no group carrying it, is still pinned on the machine | The seed path, which is what a freshly installed node has | Passed on a laptop on 2026-12-25, 0.3.265 on its fakes: one line changed, on the machine |
+| 5 | After an update to a version whose `seapath_webui` role changed, the Deployment page and the version button offer one more apply, and offer nothing once it has run | The unit the old version writes for the new one, and the restart between the two runs | Pending |
 
 ### Result
 

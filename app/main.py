@@ -446,7 +446,10 @@ def create_app(
             else RegistryTagSource(timeout=settings.registry_timeout)
         )
     app.state.update_service = UpdateService(
-        app.state.inventory_service, tags=tag_source
+        app.state.inventory_service,
+        tags=tag_source,
+        unit_role=settings.unit_role,
+        collections=resolve_collections,
     )
 
     # One SSH runner for every reading that takes that path: the backup server

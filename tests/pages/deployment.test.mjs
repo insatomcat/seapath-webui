@@ -83,3 +83,86 @@ test("an apply that has left cannot be dismissed", async (t) => {
   assert.equal(page.shown("confirm"), false);
   assert.equal(page.shown("run-watch"), true);
 });
+
+const OUTDATED = {
+  ...recorded["/node/update"],
+  running: "0.4.0",
+  image: "registry.example/seapath-webui:0.4.0",
+  wanted: "0.4.0",
+  pending: false,
+  behind: false,
+  unit_outdated: true,
+  reason: null,
+};
+
+// The run that installs a version is played by the version before it, so the
+// unit is written by the role of that one.
+test("a unit an older role wrote is said, with the run that rewrites it", async (t) => {
+  const page = await open(t, "deployment", {
+    answers: { ...answers, "GET /node/update": OUTDATED },
+  });
+
+  assert.match(page.text("update-note"), /apply once more/i);
+  assert.equal(page.element("update-note").classList.contains("warn"), true);
+  assert.equal(page.element("update-go").hidden, false);
+  assert.equal(page.text("update-go"), "Apply again");
+  // Said on the line of the shut panel too.
+  assert.match(page.text("collection-state"), /apply once more/i);
+  assert.equal(page.element("collection-state").classList.contains("warn"), true);
+  assert.deepEqual(page.errors, []);
+});
+
+test("an update that is still to apply says only that", async (t) => {
+  const page = await open(t, "deployment", {
+    answers: {
+      ...answers,
+      "GET /node/update": { ...OUTDATED, wanted: "0.5.0", pending: true },
+    },
+  });
+
+  assert.equal(page.text("update-go"), "Apply 0.5.0");
+  assert.doesNotMatch(page.text("update-note"), /once more/i);
+});
+
+test("a unit the role in place wrote asks for nothing", async (t) => {
+  const page = await open(t, "deployment", {
+    answers: {
+      ...answers,
+      "GET /node/update": { ...OUTDATED, unit_outdated: false },
+    },
+  });
+
+  assert.equal(page.element("update-go").hidden, true);
+  assert.doesNotMatch(page.text("collection-state"), /once more/i);
+});
+
+// With no route to a registry too: this gap is between two things the node has.
+for (const [where, latest] of [
+  ["the registry has nothing newer", { reason: null, newer: false }],
+  ["the registry is out of reach", { reason: "timed out", newer: false }],
+]) {
+  test("the version button offers the second apply when " + where, async (t) => {
+    const page = await open(t, "deployment", {
+      answers: {
+        ...answers,
+        "GET /node/update": OUTDATED,
+        "GET /node/update/latest": {
+          repository: "registry.example/seapath-webui",
+          latest: "0.4.0",
+          pinned: "0.4.0",
+          machines: ["machine"],
+          ...latest,
+        },
+        "POST /runs": { run_id: "again" },
+      },
+    });
+
+    assert.equal(page.text("version-button"), "Apply again");
+
+    await page.click("version-button");
+
+    const [launched] = page.node.sent("POST /runs");
+    assert.equal(launched.body.playbook, "seapath_setup_seapath_webui");
+    assert.equal(page.node.sent("POST /node/update").length, 0);
+  });
+}

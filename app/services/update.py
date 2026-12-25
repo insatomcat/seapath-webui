@@ -28,13 +28,20 @@ file and hands that to the inventory service, which splices, checks what every
 machine ends up receiving, and commits. Nothing here restarts anything, and
 applying the pin is a run of the catalogue entry below, confirmed the way every
 other convergence is.
+
+The version is one half of what an apply writes, and the unit that starts this
+service is the other. The run that installs a version is played by the version
+before it, so the unit it writes is the one of the role that version carried,
+and a second run is what brings it to the role of the new one. The role signs
+the unit, which is how this module can say that the second run is due.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -44,6 +51,7 @@ from app.inventory.editor import Scope
 from app.inventory.model import WEBUI_IMAGE_VARIABLE
 from app.inventory.resolve import Group, groups, members
 from app.inventory.service import ImportRefused, InventoryService, one_write
+from app.runs import catalogue
 from app.services.registry import (
     TAG,
     RegistryUnreachable,
@@ -84,6 +92,13 @@ class ServiceUpdate(BaseModel):
         description=(
             "Whether the inventory names a version below the one answering, "
             "so that an apply would take this service back to it"
+        ),
+    )
+    unit_outdated: bool = Field(
+        default=False,
+        description=(
+            "Whether the unit that started this service was written by another "
+            "version of the role than the one an apply would play"
         ),
     )
     variable: str = IMAGE_VARIABLE
@@ -152,17 +167,23 @@ class UpdateService:
         running: str = __version__,
         tags: TagSource | None = None,
         environment: Mapping[str, str] = os.environ,
+        unit_role: str = "",
+        collections: Callable[[], Path] | None = None,
     ) -> None:
         self._inventory = inventory
+        self._unit_role = unit_role
+        self._collections = collections
         self._running = running
         self._environment = environment
         self._tags = tags
 
     def state(self) -> ServiceUpdate:
         image = self._wanted_image()
+        outdated = self._unit_outdated()
         if image is None:
             return ServiceUpdate(
                 running=self._running,
+                unit_outdated=outdated,
                 reason=(
                     f"The inventory names no {IMAGE_VARIABLE} for this machine, "
                     "so an apply leaves this service as it is."
@@ -173,6 +194,7 @@ class UpdateService:
             return ServiceUpdate(
                 running=self._running,
                 image=image,
+                unit_outdated=outdated,
                 reason=(
                     "This image is named by digest, which carries no version to "
                     "compare against."
@@ -184,7 +206,19 @@ class UpdateService:
             wanted=tag,
             pending=tag != self._running,
             behind=_below(tag, self._running),
+            unit_outdated=outdated,
         )
+
+    def _unit_outdated(self) -> bool:
+        """Whether an apply would write another unit than the one in place.
+
+        Silent on a unit that carries no signature. The ISO drops one, a site
+        may have written its own, and neither is the second half of an update.
+        """
+        if not self._unit_role or self._collections is None:
+            return False
+        role = catalogue.unit_role(self._collections())
+        return role is not None and role != self._unit_role
 
     def available(self) -> AvailableRelease:
         """The highest version the registry holds for the image this node names.

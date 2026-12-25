@@ -1398,6 +1398,34 @@ def role_declares(collections_path: Path, role: str, variable: str) -> bool:
     return isinstance(defaults, dict) and variable in defaults
 
 
+# What decides the content of this service's own unit, in the order the role
+# hashes it, and the variable it hands the result over in.
+_UNIT_SOURCES = (
+    ("defaults", "main.yml"),
+    ("templates", "seapath-webui.container.j2"),
+    ("vars", "main.yml"),
+)
+_UNIT_SIGNATURE = b"SEAPATH_WEBUI_UNIT_ROLE"
+
+
+def unit_role(collections_path: Path) -> str | None:
+    """The signature the installed `seapath_webui` would write in the unit.
+
+    `None` where it writes none: a collection older than the signature, or no
+    collection at all.
+    """
+    role = Path(collections_path).joinpath(
+        *_COLLECTION_DIRECTORY[:-1], "roles", "seapath_webui"
+    )
+    try:
+        sources = [role.joinpath(*source).read_bytes() for source in _UNIT_SOURCES]
+    except OSError:
+        return None
+    if not any(_UNIT_SIGNATURE in source for source in sources):
+        return None
+    return hashlib.sha256(b"".join(sources)).hexdigest()
+
+
 def role_grows_rbd(collections_path: Path) -> bool:
     """Whether the installed `deploy_containers_cluster` grows an existing RBD
     image to its entry's `rbd.size`.

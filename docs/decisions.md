@@ -875,6 +875,22 @@ pinned by hand rots, and rots into a downgrade of every machine an ISO installed
 on something newer. What a site pins stays a site's decision, and it is written
 where every other decision about a machine is written.
 
+**An update whose role changed takes two applies, and the page says so.** The
+collection travels in the image, so the run that installs a version is played
+by the version before it, with the role that one carries. The new image then
+starts under the old unit: 0.3.267 raised its CPU quota and answered for two
+hours under the previous one, with nothing on any page to tell. The role signs
+the unit with a hash of the three files that decide its content, handed to the
+container as `SEAPATH_WEBUI_UNIT_ROLE`. The service hashes the same files in
+the collection a run would execute, and offers one more apply when the two
+differ. A unit with no signature is left alone: the ISO drops one, and a site
+may have written its own.
+
+Rendering the unit here to compare it with the one in place was refused. It
+would reimplement the role, variables and facts included. Launching the second
+run without asking was refused too: it restarts the service, and a convergence
+is an operator's act.
+
 ### What is refused, and what stays available
 
 `podman-auto-update` alone is refused as the answer. `AutoUpdate=registry` on

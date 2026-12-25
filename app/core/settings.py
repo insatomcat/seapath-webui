@@ -235,6 +235,10 @@ class Settings(BaseSettings):
     # exist and what they do is a property of this version, so a run is only
     # reproducible when it is recorded next to the inventory commit.
     collection_version: str = "unknown"
+    # Which `seapath_webui` role wrote the unit this service was started from,
+    # as the signature the role puts there. Empty on a unit the ISO dropped, on
+    # one written by hand, and on one an older role wrote.
+    unit_role: str = ""
 
     # Development switch: serve the node view from the fake adapter so the UI
     # can be worked on without a SEAPATH machine. Never set on a real node, and

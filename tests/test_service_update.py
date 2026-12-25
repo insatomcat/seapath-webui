@@ -11,7 +11,9 @@ saying what the inventory names, what answers, and whether the two agree.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,6 +24,7 @@ from app.runs.fake import FakeRunAdapter
 from app.runs.models import RunRecord, RunState
 from app.runs.store import RunStore
 from app.services.registry import FakeTagSource
+from app.services.update import UpdateService
 
 _INVENTORY = """
 all:
@@ -652,3 +655,60 @@ def test_pinning_is_an_administrators_act(signed_in_viewer: TestClient) -> None:
         ).status_code
         == 403
     )
+
+
+def _role(root: Path, template: str = "", defaults: str = "quota: 50%\n") -> str:
+    """A collection whose role signs the unit, and the signature it writes."""
+    role = root / "ansible_collections/seapath/ansible/roles/seapath_webui"
+    files = {
+        "defaults/main.yml": defaults,
+        "templates/seapath-webui.container.j2": template
+        or "Environment=SEAPATH_WEBUI_UNIT_ROLE={{ seapath_webui_role_signature }}\n",
+        "vars/main.yml": "proxy: {}\n",
+    }
+    for name, content in files.items():
+        (role / name).parent.mkdir(parents=True, exist_ok=True)
+        (role / name).write_text(content)
+    return hashlib.sha256("".join(files.values()).encode()).hexdigest()
+
+
+def _said(signed_in: TestClient, unit_role: str, collections: Path) -> bool:
+    service: UpdateService = signed_in.app.state.update_service
+    service._unit_role = unit_role
+    service._collections = lambda: collections
+    return signed_in.get("/api/v1/node/update").json()["unit_outdated"]
+
+
+def test_a_unit_an_older_role_wrote_asks_for_one_more_apply(
+    signed_in: TestClient, tmp_path: Path
+) -> None:
+    # The run that installs a version is played by the version before it, with
+    # the role of that one. 0.3.267 was answering for two hours under the quota
+    # of 0.3.266, with nothing on any page to say so.
+    before = _role(tmp_path / "before")
+    after = _role(tmp_path / "after", defaults="quota: 100%\n")
+    assert before != after
+
+    assert _said(signed_in, before, tmp_path / "after") is True
+    assert _said(signed_in, after, tmp_path / "after") is False
+
+
+def test_a_unit_that_names_no_role_is_not_called_outdated(
+    signed_in: TestClient, tmp_path: Path
+) -> None:
+    # The one the ISO drops, and the one a site wrote by hand.
+    _role(tmp_path)
+
+    assert _said(signed_in, "", tmp_path) is False
+
+
+@pytest.mark.parametrize("template", ["Image={{ seapath_webui_image }}\n", None])
+def test_a_role_that_signs_nothing_has_nothing_to_compare(
+    signed_in: TestClient, tmp_path: Path, template: str | None
+) -> None:
+    # An older collection installed on the node, or none at all. Applying it
+    # would leave the unit without a signature, so asking for it never ends.
+    if template is not None:
+        _role(tmp_path, template=template)
+
+    assert _said(signed_in, "0" * 64, tmp_path) is False

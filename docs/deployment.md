@@ -640,6 +640,12 @@ confirmation, and the record says so afterwards rather than calling it a
 failure. `GET /api/v1/node/update` is how the result is checked: it reports the
 version answering now next to the one the inventory names.
 
+An update whose role changed takes two applies. The first is played by the
+version being replaced, with the role that version carries: it installs the new
+image under a unit written the old way. The second is played by the new version
+and writes the unit its own role describes. The Deployment page and the version
+button say when that second one is due.
+
 Two things the role must **not** do. It must not restart the service from a
 handler in the ordinary way, for the reason above. And it must not be given
 `podman-auto-update`: the update is an operator's decision, taken in front of a
@@ -900,6 +906,7 @@ These describe how the container is built and mounted. A node leaves them alone.
 |---|---|---|
 | `SEAPATH_WEBUI_COLLECTION_VERSION` | `unknown` | Version of the collection in the image, written by its build |
 | `SEAPATH_WEBUI_COLLECTIONS_PATH` | `/opt/ansible/collections` | Where the image holds that collection. A source checkout points it at its own |
+| `SEAPATH_WEBUI_UNIT_ROLE` | empty | Signature of the `seapath_webui` role that wrote the unit, set by that role. See [D23](decisions.md#d23) |
 | `SEAPATH_WEBUI_HOST_ROOT` | `/` | Root the hardware is read under. The tests point it at a recorded machine |
 | `SEAPATH_WEBUI_HOST_ETC_ROOT` | `/run/host/etc` | Where the quadlet mounts the machine's `/etc` |
 | `SEAPATH_WEBUI_SSH_CONFIG_DIR` | `/etc/ssh` | Where the machine's public host keys are read |

@@ -46,8 +46,9 @@
   const SETTLED_MS = 4000;
 
   // What the button would do, once the registry and the inventory answered:
-  // `pin` a newer version then run, `apply` the version already pinned, or
-  // nothing.
+  // `pin` a newer version then run, `apply` the version already pinned, `apply`
+  // it `again` because the settings it starts with are those of an earlier one,
+  // or nothing.
   let answer = recall();
   // What the last check found when it found nothing to do, said in the title
   // of the button once it asks again.
@@ -138,10 +139,13 @@
       return;
     }
     if (answer && answer.act === "apply") {
-      showWord("Apply " + answer.version);
+      showWord("Apply " + (answer.again ? "again" : answer.version));
       button.title =
-        "The inventory already names " + answer.version + ": deploys it, " +
-        "which restarts this service on the machines naming an image.";
+        (answer.again
+          ? answer.version + " starts with the settings of an earlier version: "
+          : "The inventory already names " + answer.version + ": ") +
+        "deploys it, which restarts this service on the machines naming an " +
+        "image.";
       button.classList.add("version-due");
       return;
     }
@@ -197,6 +201,8 @@
         };
       } else if (update.pending) {
         answer = { act: "apply", version: update.wanted };
+      } else if (update.unit_outdated) {
+        answer = { act: "apply", version: update.running, again: true };
       } else if (latest.reason) {
         answer = null;
         if (quiet) {

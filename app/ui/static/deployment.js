@@ -142,6 +142,13 @@
       note.textContent =
         "An apply would replace this service with " + update.wanted + ".";
       note.className = "help warn";
+    } else if (update.unit_outdated) {
+      note.textContent =
+        (update.reason ? update.reason + " " : "") +
+        "The run that installs a version is played by the one before it, and " +
+        "the settings this service starts with changed in between. Apply once " +
+        "more to bring them to " + update.running + ".";
+      note.className = "help warn";
     } else {
       note.textContent =
         update.reason ||
@@ -237,6 +244,11 @@
       go.textContent = "Apply " + state.update.wanted;
       return;
     }
+    if (state.update && state.update.unit_outdated) {
+      go.hidden = !admin;
+      go.textContent = "Apply again";
+      return;
+    }
     go.hidden = true;
   }
 
@@ -320,7 +332,9 @@
     }
     applyService(
       state.update.playbook,
-      "The inventory names " + state.update.wanted + " for this machine."
+      state.update.pending
+        ? "The inventory names " + state.update.wanted + " for this machine."
+        : "This service starts with the settings of an earlier version."
     );
   });
 
@@ -332,14 +346,19 @@
       return;
     }
     const where = collection.source === "site" ? "installed here" : "from the image";
-    const service = state.update && state.update.pending
-      ? ", service " + state.update.running + " and the inventory asks for " +
-        state.update.wanted
-      : "";
+    const update = state.update || {};
+    let service = "";
+    if (update.pending) {
+      service =
+        ", service " + update.running + " and the inventory asks for " +
+        update.wanted;
+    } else if (update.unit_outdated) {
+      service = ", service " + update.running + " to apply once more";
+    }
     element("collection-state").textContent =
       "playbooks " + (collection.version || "none") + " " + where + service;
     element("collection-state").className =
-      "reach-state " + (state.update && state.update.pending ? "warn" : "ok");
+      "reach-state " + (service ? "warn" : "ok");
   }
 
   // One list, whose rows change state. Scanning merges what it found into
