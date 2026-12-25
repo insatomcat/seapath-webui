@@ -25,6 +25,9 @@
     entries: [],
     buffers: new Map(),
     current: null,
+    // The last file asked for, so that a slower answer about another one is
+    // told apart.
+    opening: null,
     pending: [],
     confirm: null,
   };
@@ -342,17 +345,9 @@
 
   // The editor
 
-  // The text, and the commit it was read at, out of one answer. A refusal is
-  // thrown: its body would otherwise open as the inventory, ready to be saved.
-  async function readInventory() {
-    const response = await fetch("api/v1/inventory/raw", {
-      credentials: "same-origin",
-    });
-    if (!response.ok) {
-      throw new Error(
-        "The inventory could not be read (HTTP " + response.status + ")."
-      );
-    }
+  // The text, and the commit it was read at, out of one answer.
+  async function readFile(path) {
+    const response = await API.answered("GET", path);
     return {
       text: await response.text(),
       commit: response.headers.get("X-Inventory-Commit"),
@@ -366,41 +361,53 @@
   async function open(entry, pending) {
     const store = entry.store === "missing" ? "files" : entry.store;
     const key = keyOf(store, entry.path);
+    const isNew = entry.store === "missing" || Boolean(entry.isNew);
+    state.opening = key;
     showError("editor-error", "");
     showFindings([]);
     showRemarks(null);
     stopAsking();
 
     if (!state.buffers.has(key)) {
-      const read = { text: "", commit: null };
-      if (entry.store === "inventory") {
-        try {
-          Object.assign(read, await (pending || readInventory()));
-        } catch (failure) {
-          showError("editor-error", failure.message);
-          return;
+      // A file to write is held by no commit, and the one the folder was
+      // listed at is what says so.
+      const read = { text: "", commit: isNew ? state.commit : null };
+      try {
+        if (entry.store === "inventory") {
+          Object.assign(read, await (pending || readFile("/inventory/raw")));
+        } else if (entry.editable && !isNew) {
+          Object.assign(read, await readFile(route(store, entry.path)));
         }
-      } else if (entry.store !== "missing" && entry.editable) {
-        read.text = await fetch("api/v1" + route(store, entry.path), {
-          credentials: "same-origin",
-        }).then((response) => response.text());
+      } catch (failure) {
+        if (state.opening === key) {
+          renderEditor();
+          render();
+          showError("editor-error", failure.message);
+        }
+        return;
       }
-      state.buffers.set(key, {
-        store,
-        path: entry.path,
-        text: read.text,
-        saved: read.text,
-        // The version this buffer was read at, which is what a save has to
-        // name. The folder's head moves under an editor open on it, as soon as
-        // any other file here is written, and echoing that would turn the
-        // check into a formality.
-        commit: read.commit,
-        // A missing file is a file to write: the buffer is new, and saving it
-        // creates it where the inventory already says it is.
-        isNew: entry.store === "missing" || Boolean(entry.isNew),
-        editable: entry.editable,
-        entry,
-      });
+      if (state.opening !== key) {
+        return;
+      }
+      // Clicked twice, a file is read twice, and what was typed after the first
+      // answer is not for the second to take back.
+      if (!state.buffers.has(key)) {
+        state.buffers.set(key, {
+          store,
+          path: entry.path,
+          text: read.text,
+          saved: read.text,
+          // The version this buffer was read at, which is what a save has to
+          // name. The folder's head moves under an editor open on it, and
+          // echoing that would turn the check into a formality.
+          commit: read.commit,
+          // A missing file is a file to write: the buffer is new, and saving it
+          // creates it where the inventory already says it is.
+          isNew,
+          editable: entry.editable,
+          entry,
+        });
+      }
     }
     state.current = key;
     renderEditor();
@@ -410,6 +417,33 @@
 
   function currentBuffer() {
     return state.current === null ? null : state.buffers.get(state.current);
+  }
+
+  // A file another act has written. What was read of it is old, and is read
+  // again when it is opened. What an operator typed in it stays, with the commit
+  // it was read at, so that saving it is refused rather than the text lost.
+  function forget(store, path) {
+    const key = keyOf(store, path);
+    const buffer = state.buffers.get(key);
+    if (buffer && buffer.text === buffer.saved) {
+      state.buffers.delete(key);
+    }
+  }
+
+  // The file that was open, read again when what was held of it is gone.
+  async function reopen() {
+    const key = state.current;
+    if (key !== null && !state.buffers.has(key)) {
+      state.current = null;
+      const entry = state.entries.find(
+        (candidate) => keyOf(candidate.store, candidate.path) === key
+      );
+      if (entry) {
+        await open(entry);
+      }
+    }
+    renderEditor();
+    render();
   }
 
   function renderEditor() {
@@ -459,7 +493,7 @@
 
     const dirty = buffer.text !== buffer.saved;
     element("editor-actions").hidden = !admin();
-    element("save").disabled = !dirty && !buffer.isNew;
+    element("save").disabled = buffer.saving || (!dirty && !buffer.isNew);
     element("save").hidden = !buffer.editable;
     element("discard").hidden = !buffer.editable || buffer.isNew;
     element("check").hidden = buffer.store !== "inventory";
@@ -617,20 +651,27 @@
 
   // Asked for the inventory alone: the vocabulary describes an inventory, and
   // it has nothing to say about a quadlet or a syslog template.
+  let assisting = null;
+
   async function runAssistant() {
+    const asked = {};
+    assisting = asked;
     const buffer = currentBuffer();
     if (!buffer || buffer.store !== "inventory" || !assistantOn()) {
       showRemarks(null);
       return;
     }
+    let assistance = null;
     try {
-      showRemarks(
-        await API.post("/inventory/raw/assist", { document: buffer.text })
-      );
+      assistance = await API.post("/inventory/raw/assist", {
+        document: buffer.text,
+      });
     } catch (failure) {
       // A file that does not parse is already reported by the page, and the
       // assistant has nothing to add to it.
-      showRemarks(null);
+    }
+    if (assisting === asked) {
+      showRemarks(assistance);
     }
   }
 
@@ -661,6 +702,7 @@
       runAssistant();
     } else {
       completion.close();
+      assisting = null;
       showRemarks(null);
     }
   });
@@ -694,7 +736,7 @@
     }
     const wasDirty = buffer.text !== buffer.saved;
     buffer.text = event.target.value;
-    element("save").disabled = false;
+    element("save").disabled = Boolean(buffer.saving);
     element("editor-meta").textContent = "unsaved changes";
     // The list only changes when the file becomes dirty or stops being it, and
     // rebuilding it on every keystroke would be a redraw per character typed.
@@ -768,63 +810,79 @@
 
   async function save() {
     const buffer = currentBuffer();
-    if (!buffer || !buffer.editable || !admin()) {
+    if (!buffer || !buffer.editable || !admin() || buffer.saving) {
       return;
     }
     showError("editor-error", "");
     showFindings([]);
     const button = element("save");
+    // What leaves, since the file goes on being typed while Ansible reads it.
+    const sent = buffer.text;
+    buffer.saving = true;
     button.disabled = true;
     button.setAttribute("aria-busy", "true");
+    let committed;
     try {
-      const committed =
+      // `If-Match` only once there is a commit to match: on a node whose
+      // inventory has never been written there is no head, and an empty header
+      // would read as one.
+      const match = buffer.commit ? { "If-Match": buffer.commit } : undefined;
+      committed =
         buffer.store === "inventory"
-          ? await saveInventory(buffer)
-          : await API.upload(route("files", buffer.path), buffer.text);
-      buffer.saved = buffer.text;
-      buffer.isNew = false;
-      // The commit this save made. The folder read again below may already be at
-      // somebody else's, whose change this text does not hold.
-      buffer.commit = committed.commit || buffer.commit;
-      await refresh();
-      // The buffer's entry is stale once the file is written: its size and its
-      // date are the ones from before the save.
-      const entry = state.entries.find(
-        (candidate) =>
-          candidate.store === buffer.store && candidate.path === buffer.path
-      );
-      if (entry) {
-        buffer.entry = entry;
-      }
-      renderEditor();
-      showBannerCommit(committed, buffer.path);
+          ? await API.put("/inventory/raw", { document: sent }, match)
+          : await API.upload(route("files", buffer.path), sent, match);
     } catch (failure) {
+      buffer.saving = false;
+      if (currentBuffer() !== buffer) {
+        showBanner([buffer.path + " was not saved: " + failure.message]);
+        return;
+      }
       showError("editor-error", failure.message);
       showFindings((failure.detail && failure.detail.findings) || []);
       button.disabled = false;
+      return;
     } finally {
       button.removeAttribute("aria-busy");
     }
-  }
-
-  function saveInventory(buffer) {
-    // `If-Match` only once there is a commit to match: on a node whose
-    // inventory has never been written there is no head, and an empty header
-    // would read as one.
-    return API.put(
-      "/inventory/raw",
-      { document: buffer.text },
-      buffer.commit ? { "If-Match": buffer.commit } : undefined
+    buffer.saving = false;
+    buffer.saved = sent;
+    buffer.isNew = false;
+    // The commit this save made. The folder read again below may already be at
+    // somebody else's, whose change this text does not hold.
+    buffer.commit = committed.commit || buffer.commit;
+    const unread = await readAgain();
+    // The buffer's entry is stale once the file is written: its size and its
+    // date are the ones from before the save.
+    const entry = state.entries.find(
+      (candidate) =>
+        candidate.store === buffer.store && candidate.path === buffer.path
     );
+    if (entry) {
+      buffer.entry = entry;
+    }
+    renderEditor();
+    showBannerCommit(committed, buffer.path, unread);
   }
 
-  function showBannerCommit(committed, path) {
+  // The folder, after an act that changed it. The act is done whatever this
+  // answers, so a reading that fails is said beside it and never as its failure.
+  async function readAgain() {
+    try {
+      await refresh();
+      return [];
+    } catch (failure) {
+      return ["This page could not be read again: " + failure.message];
+    }
+  }
+
+  function showBannerCommit(committed, path, unread) {
     const hash = committed && committed.commit ? committed.commit : null;
     showBanner([
       path +
         " is saved" +
         (hash ? " as " + hash.slice(0, 12) : "") +
         ". Nothing has been pushed to any machine: that is the Deployment page.",
+      ...unread,
     ]);
   }
 
@@ -850,6 +908,9 @@
       const result = await API.post("/inventory/raw/check", {
         document: buffer.text,
       });
+      if (currentBuffer() !== buffer) {
+        return;
+      }
       showFindings(result.findings);
       runAssistant();
       if (!result.findings.length) {
@@ -858,7 +919,9 @@
         ]);
       }
     } catch (failure) {
-      showError("editor-error", failure.message);
+      if (currentBuffer() === buffer) {
+        showError("editor-error", failure.message);
+      }
     }
   });
 
@@ -876,19 +939,16 @@
     }
     showError("editor-error", "");
     showFindings([]);
+    const replaced = buffer.text;
     try {
-      const document = await fetch("api/v1/inventory/proposed", {
-        credentials: "same-origin",
-      }).then(async (response) => {
-        if (!response.ok) {
-          const payload = await response.json().catch(() => null);
-          throw new Error(
-            (payload && payload.error && payload.error.message) ||
-              "This machine could not describe itself."
-          );
-        }
-        return response.text();
-      });
+      const response = await API.answered("GET", "/inventory/proposed");
+      const document = await response.text();
+      if (buffer.text !== replaced) {
+        throw new Error(
+          "The file was typed in while this machine described itself, so the " +
+            "proposal was not put over it. Ask again to replace it."
+        );
+      }
       offer(
         buffer,
         document,
@@ -897,7 +957,9 @@
           "and save it: nothing is committed until you do."
       );
     } catch (failure) {
-      showError("editor-error", failure.message);
+      if (currentBuffer() === buffer) {
+        showError("editor-error", failure.message);
+      }
     }
   }
 
@@ -905,7 +967,6 @@
   // other: Save commits it, Discard my changes brings back what was there.
   function offer(buffer, document, message) {
     buffer.text = document;
-    element("editor").value = document;
     renderEditor();
     render();
     showBanner([message]);
@@ -1004,14 +1065,22 @@
   async function remove(buffer) {
     try {
       await API.del(route(buffer.store, buffer.path));
-      state.buffers.delete(keyOf(buffer.store, buffer.path));
-      state.current = null;
-      await refresh();
-      renderEditor();
-      showBanner([buffer.path + " is removed from the folder."]);
     } catch (failure) {
-      showError("editor-error", failure.message);
+      if (currentBuffer() === buffer) {
+        showError("editor-error", failure.message);
+      } else {
+        showBanner([buffer.path + " was not removed: " + failure.message]);
+      }
+      return;
     }
+    const key = keyOf(buffer.store, buffer.path);
+    state.buffers.delete(key);
+    if (state.current === key) {
+      state.current = null;
+    }
+    const unread = await readAgain();
+    renderEditor();
+    showBanner([buffer.path + " is removed from the folder.", ...unread]);
   }
 
   // Adding files
@@ -1130,7 +1199,7 @@
     button.setAttribute("aria-busy", "true");
     showError("folder-error", "");
     const stored = [];
-    try {
+    const store = async () => {
       for (const item of state.pending) {
         const path = normalise(item.path);
         if (!path) {
@@ -1145,14 +1214,18 @@
           await API.post("/inventory/import", {
             document: await item.file.text(),
           });
+          forget("inventory", INVENTORY);
         } else {
           await API.upload(route(item.store, path), item.file);
+          forget(item.store, path);
         }
         stored.push(path);
-        // A buffer of a file that just changed underneath is a stale buffer.
-        state.buffers.delete(keyOf(item.store, path));
-        state.buffers.delete(keyOf("inventory", INVENTORY));
       }
+    };
+    try {
+      // The list is what is being stored: neither given up nor replaced by
+      // another one until it is.
+      await Chrome.answering(["upload-cancel", "add-file"], store);
       state.pending = [];
     } catch (failure) {
       // Each file is its own commit, so the ones already stored stay. The
@@ -1161,26 +1234,25 @@
       state.pending = state.pending.filter(
         (item) => !stored.includes(normalise(item.path))
       );
-    } finally {
-      button.textContent = label;
-      button.disabled = false;
-      button.removeAttribute("aria-busy");
-      renderPending();
-      await refresh();
-      if (state.current !== null && !state.buffers.has(state.current)) {
-        state.current = null;
-      }
-      renderEditor();
-      // After the refresh, which has a banner of its own: what just happened
-      // is what the operator is waiting to read, and the files that landed are
-      // worth naming even when one of them stopped the rest.
-      if (stored.length) {
-        showBanner([
+    }
+    button.textContent = label;
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    renderPending();
+    const unread = await readAgain();
+    await reopen();
+    // After the refresh, which has a banner of its own: what just happened
+    // is what the operator is waiting to read, and the files that landed are
+    // worth naming even when one of them stopped the rest.
+    const said = stored.length
+      ? [
           stored.join(", ") +
             (stored.length > 1 ? " are stored. " : " is stored. ") +
             "Nothing has been pushed to any machine: that is the Deployment page.",
-        ]);
-      }
+        ]
+      : [];
+    if (said.length || unread.length) {
+      showBanner(said.concat(unread));
     }
   });
 
@@ -1216,7 +1288,7 @@
         const button = document.createElement("button");
         button.type = "button";
         button.textContent = "revert";
-        button.addEventListener("click", () => revert(commit));
+        button.addEventListener("click", () => revert(commit, button));
         actions.append(button);
       }
       row.append(actions);
@@ -1224,32 +1296,32 @@
     });
   }
 
-  async function revert(commit) {
+  async function revert(commit, button) {
+    showError("history-error", "");
+    button.disabled = true;
     try {
-      await API.post("/inventory/revert/" + commit.hash);
-      // A revert is a commit. The machines stay as they are until a run
-      // happens, and every open buffer is now behind the folder.
-      state.buffers.clear();
-      const current = state.current;
-      state.current = null;
-      await refresh();
-      if (current) {
-        const entry = state.entries.find(
-          (candidate) => keyOf(candidate.store, candidate.path) === current
-        );
-        if (entry) {
-          await open(entry);
-        }
-      }
-      renderEditor();
-      showBanner([
-        "Reverted " +
-          commit.message +
-          ". The machines are unchanged until you apply.",
-      ]);
+      await Chrome.answering(["history-close"], () =>
+        API.post("/inventory/revert/" + commit.hash)
+      );
     } catch (failure) {
-      showError("editor-error", failure.message);
+      showError("history-error", failure.message);
+      return;
+    } finally {
+      button.disabled = false;
     }
+    // A revert is a commit. The machines stay as they are until a run
+    // happens, and every open buffer is now behind the folder.
+    Array.from(state.buffers.values()).forEach((buffer) =>
+      forget(buffer.store, buffer.path)
+    );
+    const unread = await readAgain();
+    await reopen();
+    showBanner([
+      "Reverted " +
+        commit.message +
+        ". The machines are unchanged until you apply.",
+      ...unread,
+    ]);
   }
 
   // The other machines of the inventory
@@ -1354,11 +1426,32 @@
     return commit ? commit.slice(0, 12) : "no commit";
   }
 
+  // The last reading asked for. One asked before a replication would undo on
+  // screen what the machines answered to it.
+  let surveying = null;
+
+  // The state on the line is about the commit the machines were last asked
+  // about, and most readings follow a new one: it is taken down until they
+  // answer.
   async function loadReplicas(pending) {
+    const asked = {};
+    surveying = asked;
+    const line = element("replicas-state");
+    line.textContent = "asking them";
+    line.className = "reach-state";
     try {
-      renderReplicas(await (pending || API.get("/inventory/replicas")));
+      const answer = await (pending || API.get("/inventory/replicas"));
+      if (surveying === asked) {
+        showError("replicas-error", "");
+        renderReplicas(answer);
+      }
     } catch (failure) {
-      showError("replicas-error", failure.message);
+      if (surveying === asked) {
+        element("replicas-open").hidden = false;
+        line.textContent = "could not be asked";
+        line.className = "reach-state warn";
+        showError("replicas-error", failure.message);
+      }
     }
   }
 
@@ -1384,7 +1477,10 @@
     button.disabled = true;
     showError("replicas-error", "");
     try {
-      const payload = await API.post("/inventory/replicate", { force });
+      const payload = await Chrome.answering(["replicas-close"], () =>
+        API.post("/inventory/replicate", { force })
+      );
+      surveying = null;
       renderReplicas(payload);
       const missed = (payload.replicas || []).filter(
         (replica) =>
@@ -1472,7 +1568,7 @@
       return;
     }
     Kept.rereading(["reading"], Date.now() - kept.at);
-    Kept.hold(["add-file", "new-file", "save", "commit"]);
+    Kept.hold(["add-file", "new-file", "save", "history-table"]);
   }
 
   // The PTP wizard writes the inventory as a commit of its own, so it has to
@@ -1489,18 +1585,10 @@
       return buffer !== null && buffer.text !== buffer.saved;
     },
     committed: async (committed) => {
-      const key = keyOf("inventory", INVENTORY);
-      const wasOpen = state.current === key;
-      state.buffers.delete(key);
-      await refresh();
-      if (wasOpen) {
-        state.current = null;
-        const entry = state.entries.find((item) => item.store === "inventory");
-        if (entry) {
-          await open(entry);
-        }
-      }
-      showBannerCommit(committed, INVENTORY);
+      forget("inventory", INVENTORY);
+      const unread = await readAgain();
+      await reopen();
+      showBannerCommit(committed, INVENTORY, unread);
       PtpWizard.refresh().catch(() => {});
     },
   });
@@ -1517,16 +1605,17 @@
     }
     // The file this page opens by itself, asked for now so the editor is not a
     // round trip behind the folder.
-    const reading = readInventory().catch(() => null);
+    const reading = readFile("/inventory/raw").catch(() => null);
     await paintKept();
     await refresh();
     // Alongside the folder rather than before it: the vocabulary is what the
     // completion needs, and nothing on the page waits for it.
     loadVocabulary();
     // The file the operator came here for. Opening it saves a click on every
-    // visit, and it is the one file on this page that is always there.
+    // visit, and it is the one file on this page that is always there. Not over
+    // one an operator opened meanwhile, from the folder this browser kept.
     const inventory = state.entries.find((entry) => entry.store === "inventory");
-    if (inventory) {
+    if (inventory && state.opening === null) {
       await open(inventory, await reading);
     }
   }

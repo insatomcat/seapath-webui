@@ -153,6 +153,16 @@ const WINDOWS = [
     error: "strategy-confirm-error",
   },
   {
+    act: "a reboot of this machine",
+    page: "node",
+    answers: {},
+    opens: (page) => page.click("reboot-open"),
+    sends: "POST /node/reboot",
+    go: "reboot-go",
+    shuts: "reboot-cancel",
+    error: "reboot-error",
+  },
+  {
     act: "a measurement",
     page: "realtime",
     answers: {

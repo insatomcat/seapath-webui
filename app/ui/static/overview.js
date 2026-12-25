@@ -92,10 +92,15 @@
     return node;
   }
 
-  function showBanner(message) {
+  // What each reading has to say, by reading: the usage answers every five
+  // seconds, and what it says of itself leaves the failure of the others there.
+  const said = { usage: "", cluster: "" };
+
+  function showBanner(reading, message) {
+    said[reading] = message;
     const banner = element("banner");
-    banner.textContent = message;
-    banner.hidden = !message;
+    banner.textContent = Object.values(said).filter(Boolean).join(" ");
+    banner.hidden = !banner.textContent;
   }
 
   // Binary units, which is what the kernel, df and Ceph count in.
@@ -169,10 +174,10 @@
           lastAt = last.at;
         }
       });
-      showBanner("");
+      showBanner("usage", "");
       draw();
     } catch (failure) {
-      showBanner("The last reading failed: " + failure.message);
+      showBanner("usage", "The last reading failed: " + failure.message);
       element("loading").hidden = true;
     } finally {
       inFlight = false;
@@ -385,13 +390,22 @@
     if (cluster && cluster.available) {
       const members = cluster.nodes || [];
       const online = members.filter((node) => node.online);
+      // Null when the exporter said nothing of it, which is no finding.
       const quorate = cluster.corosync && cluster.corosync.quorate;
       found.push(
         tile(
           online.length + " / " + members.length,
-          quorate ? "members, quorate" : "members, no quorum",
+          quorate
+            ? "members, quorate"
+            : quorate === false
+              ? "members, no quorum"
+              : "members, quorum unknown",
           "cluster#members",
-          !quorate ? "bad" : online.length === members.length ? "ok" : "warn"
+          quorate === false
+            ? "bad"
+            : quorate && online.length === members.length
+              ? "ok"
+              : "warn"
         )
       );
       const resources = cluster.resources || [];
@@ -424,15 +438,20 @@
     const tuned = ((pool && pool.nodes) || []).filter((node) => node.clock);
     if (tuned.length) {
       const synced = tuned.filter((node) => node.clock.synchronised);
+      const adrift = tuned.filter((node) => node.clock.synchronised === false);
       found.push(
         tile(
           synced.length + " / " + tuned.length,
           "clocks synced",
           "realtime#checks",
-          synced.length === tuned.length ? "ok" : "bad",
+          adrift.length ? "bad" : synced.length === tuned.length ? "ok" : "warn",
           tuned
             .filter((node) => !node.clock.synchronised)
-            .map((node) => node.host)
+            .map(
+              (node) =>
+                node.host +
+                (node.clock.synchronised === false ? "" : " does not say")
+            )
             .join(", ")
         )
       );
@@ -828,6 +847,7 @@
         (isOpen ? " workload-open" : "")
     );
     card.tabIndex = 0;
+    card.dataset.workload = key;
     card.setAttribute("role", "button");
     card.setAttribute("aria-expanded", isOpen ? "true" : "false");
     const head = make("div", "overview-workload-head");
@@ -1081,7 +1101,18 @@
     const taken = lastAt === null ? null : new Date(lastAt * 1000);
     element("clock").textContent = taken ? "Read at " + taken.toLocaleTimeString() : "";
     drawTiles();
+    // A card is drawn again under the operator every five seconds, and one
+    // reached with the keyboard keeps the focus it had.
+    const focused = document.activeElement && document.activeElement.dataset.workload;
     element("machines").replaceChildren(...all.map(machineCard));
+    if (focused) {
+      const again = Array.from(document.querySelectorAll("[data-workload]")).find(
+        (card) => card.dataset.workload === focused
+      );
+      if (again) {
+        again.focus({ preventScroll: true });
+      }
+    }
   }
 
   function start() {
@@ -1111,12 +1142,12 @@
   Reread.attach(
     element("reread"),
     async (fresh) => {
-      showBanner("");
       // The steps are read again with the rest, whenever they were last.
       stepsAt = 0;
       await readCluster(fresh);
+      showBanner("cluster", "");
     },
-    (failure) => showBanner(failure.message)
+    (failure) => showBanner("cluster", failure.message)
   );
 
   // Ignoring a finding on the Real time page in another tab is seen here at
@@ -1128,5 +1159,5 @@
   });
 
   start();
-  readCluster(false).catch((failure) => showBanner(failure.message));
+  readCluster(false).catch((failure) => showBanner("cluster", failure.message));
 })();

@@ -453,7 +453,7 @@ def test_the_machine_can_propose_its_own_inventory_into_the_editor(
     # whose discovery failed then, still has the file it would have written one
     # click away. It lands in the editor, and saving it is the operator's act.
     assert 'id="propose"' in body
-    assert "api/v1/inventory/proposed" in script
+    assert '"/inventory/proposed"' in script
     assert "nothing is committed until you do" in script
 
 
@@ -2234,7 +2234,7 @@ def test_the_inventory_editor_is_never_drawn_from_a_kept_copy(
     assert "folder" in kept
     assert "history" in kept
     assert "inventory/raw" not in kept
-    assert 'Kept.hold(["add-file", "new-file", "save", "commit"])' in page
+    assert 'Kept.hold(["add-file", "new-file", "save", "history-table"])' in page
     # The controls named there are the buttons themselves rather than a card
     # around rows, and asking for the descendants of a button finds nothing: the
     # first version of this left every write on that page live.
@@ -2299,7 +2299,8 @@ def test_a_page_asks_for_everything_it_needs_at_once(
     # And the file it opens by itself is fetched beside the folder rather than
     # after it, which was a second round trip before the editor held anything.
     opening = inventory.split("async function start()")[1]
-    assert opening.index("readInventory()") < opening.index("await refresh()")
+    reading = opening.index('readFile("/inventory/raw")')
+    assert reading < opening.index("await refresh()")
 
 
 def test_the_top_bar_costs_a_page_nothing_before_its_own_reading(

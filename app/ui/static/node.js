@@ -243,7 +243,9 @@
     go.disabled = true;
     go.setAttribute("aria-busy", "true");
     try {
-      const started = await API.post("/node/reboot");
+      const started = await Chrome.answering(["reboot-cancel"], () =>
+        API.post("/node/reboot")
+      );
       document.getElementById("reboot").hidden = true;
       RunWatch.open(started.run_id);
     } catch (failure) {
@@ -311,12 +313,17 @@
   // This machine as this browser last read it, drawn before anything is asked.
   // Nothing is held: neither control on this page, a shell on this node and
   // its reboot, is an act aimed at any row of a reading. What is on screen says
-  // its age until the reading lands, and the reading is five seconds away at
-  // most, because this page reads itself on a timer.
-  const kept = Kept.held(KEPT);
-  if (kept) {
+  // its age until the reading lands.
+  //
+  // Drawn whole before the reading is asked for, since the warnings it carries
+  // are the ones of its own time and go with it.
+  async function drawKept() {
+    const kept = Kept.held(KEPT);
+    if (!kept) {
+      return;
+    }
     try {
-      draw(
+      await draw(
         Object.fromEntries(
           Object.entries(kept.payload).map(([name, payload]) => [
             name,
@@ -343,5 +350,5 @@
     }
   );
 
-  refresh();
+  drawKept().then(refresh);
 })();

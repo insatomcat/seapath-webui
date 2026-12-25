@@ -17,6 +17,9 @@ const Graphic = (function () {
   let RFB = null;
   let rfb = null;
   let guest = null;
+  // The last screen asked for. The library takes a moment to load the first
+  // time, and the panel may be shut or opened on another guest meanwhile.
+  let asked = null;
   // Whether the screen is scaled to the panel, or shown at its own size in a
   // panel that scrolls.
   let fit = true;
@@ -62,26 +65,37 @@ const Graphic = (function () {
   }
 
   function disconnect() {
+    asked = null;
     if (rfb !== null) {
       // Ending the socket is what ends the session: the node terminates the
       // ssh, and the relay on the hypervisor with it.
-      rfb.disconnect();
+      const left = rfb;
       rfb = null;
+      left.disconnect();
     }
   }
 
   async function connect() {
     disconnect();
+    const asking = {};
+    asked = asking;
     said("");
     state("connecting", "");
     element("graphic-reconnect").hidden = true;
 
-    let Library;
+    let Library = null;
+    let failed = null;
     try {
       Library = await library();
     } catch (error) {
+      failed = error;
+    }
+    if (asked !== asking) {
+      return;
+    }
+    if (failed) {
       state("failed", "bad");
-      said("The VNC client could not be loaded: " + error.message);
+      said("The VNC client could not be loaded: " + failed.message);
       element("graphic-reconnect").hidden = false;
       return;
     }
@@ -103,10 +117,16 @@ const Graphic = (function () {
       .trim();
 
     session.addEventListener("connect", () => {
+      if (rfb !== session) {
+        return;
+      }
       state("connected", "ok");
       session.focus();
     });
     session.addEventListener("desktopname", (event) => {
+      if (rfb !== session) {
+        return;
+      }
       element("graphic-target").textContent =
         guest + " (" + event.detail.name + ")";
     });

@@ -24,6 +24,11 @@ const PtpWizard = (function () {
     interfaces: {},
     hooks: { dirty: () => false, committed: async () => {}, admin: () => false },
     commit: null,
+    // The last of each question asked of the node. What answers an earlier one
+    // is about a setup that is no longer the one on screen.
+    opening: null,
+    reading: null,
+    previewing: null,
   };
 
   function element(id) {
@@ -290,38 +295,35 @@ const PtpWizard = (function () {
     diff.hidden = true;
     element("ptp-diff-loading").hidden = false;
     element("ptp-commit").disabled = true;
+    const asked = {};
+    state.previewing = asked;
+    let text = "";
+    let failed = null;
     try {
-      const response = await fetch("api/v1/inventory/ptp/preview", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          Accept: "text/x-diff, application/json",
-          "Content-Type": "application/json",
-          "X-CSRF-Token": API.csrfToken(),
-        },
-        body: JSON.stringify(setup()),
-      });
-      if (!response.ok) {
-        let payload = null;
-        try {
-          payload = await response.json();
-        } catch (error) {
-          payload = null;
-        }
-        const detail = (payload && payload.error) || {};
-        showError(detail.message || "The preview failed.", detail.detail);
-        return;
-      }
-      const text = await response.text();
-      diff.textContent = text.trim()
-        ? text
-        : "Nothing to change: the machines already receive this setup.";
-      diff.hidden = false;
-      element("ptp-commit").disabled =
-        !text.trim() || !state.hooks.admin() || state.hooks.dirty();
-    } finally {
-      element("ptp-diff-loading").hidden = true;
+      const response = await API.answered(
+        "POST",
+        "/inventory/ptp/preview",
+        setup(),
+        { Accept: "text/x-diff, application/json" }
+      );
+      text = await response.text();
+    } catch (failure) {
+      failed = failure;
     }
+    if (state.previewing !== asked) {
+      return;
+    }
+    element("ptp-diff-loading").hidden = true;
+    if (failed) {
+      showError(failed.message, failed.detail);
+      return;
+    }
+    diff.textContent = text.trim()
+      ? text
+      : "Nothing to change: the machines already receive this setup.";
+    diff.hidden = false;
+    element("ptp-commit").disabled =
+      !text.trim() || !state.hooks.admin() || state.hooks.dirty();
   }
 
   // Moving between the steps, each checked before it is left.
@@ -347,6 +349,7 @@ const PtpWizard = (function () {
 
   function show(step) {
     state.step = step;
+    state.previewing = null;
     document.querySelectorAll("#ptp-modal .wizard-page").forEach((page) => {
       page.hidden = Number(page.dataset.page) !== step;
     });
@@ -392,10 +395,12 @@ const PtpWizard = (function () {
     button.setAttribute("aria-busy", "true");
     showError("");
     try {
-      const committed = await API.post(
-        "/inventory/ptp",
-        setup(),
-        state.commit ? { "If-Match": state.commit } : undefined
+      const committed = await Chrome.answering(["ptp-cancel", "ptp-back"], () =>
+        API.post(
+          "/inventory/ptp",
+          setup(),
+          state.commit ? { "If-Match": state.commit } : undefined
+        )
       );
       element("ptp-modal").hidden = true;
       await state.hooks.committed(committed);
@@ -417,11 +422,28 @@ const PtpWizard = (function () {
     element("ptp-tagged").checked = false;
     element("ptp-all").value = "";
     element("ptp-dirty").hidden = !state.hooks.dirty();
+    // Nothing of the setup before this one, its commit least of all, until the
+    // machines are read.
+    showError("");
+    document
+      .querySelectorAll("#ptp-modal .wizard-page")
+      .forEach((page) => (page.hidden = true));
+    ["ptp-next", "ptp-commit"].forEach((id) => (element(id).hidden = true));
+    element("ptp-back").disabled = true;
     element("ptp-modal").hidden = false;
+    const opening = {};
+    state.opening = opening;
+    let failed = null;
     try {
       await refresh();
     } catch (failure) {
-      showError(failure.message);
+      failed = failure;
+    }
+    if (state.opening !== opening) {
+      return;
+    }
+    if (failed) {
+      showError(failed.message);
       return;
     }
     renderWhere();
@@ -430,11 +452,15 @@ const PtpWizard = (function () {
   });
 
   async function refresh() {
+    const asked = {};
+    state.reading = asked;
     const survey = await API.get("/inventory/ptp");
+    if (state.reading !== asked) {
+      return;
+    }
     state.survey = survey;
     state.commit = survey.commit;
     paint(survey);
-    return survey;
   }
 
   function paint(survey) {

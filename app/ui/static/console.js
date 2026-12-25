@@ -123,7 +123,21 @@ const Console = (function () {
     terminal.write("\r\n\u001b[33m" + line + "\u001b[0m\r\n");
   }
 
+  // The session on screen, and only that one: a socket shut a moment ago goes on
+  // answering until the browser has closed it, and what it says then is about
+  // the machine the panel was open on before.
+  function leave() {
+    if (socket !== null) {
+      // Closing the socket is what ends the session: the node terminates the
+      // ssh it started as soon as the stream goes away.
+      const left = socket;
+      socket = null;
+      left.close();
+    }
+  }
+
   function connect() {
+    leave();
     const url = new URL("api/v1/node/console/ws", window.location.href);
     url.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
     if (serial) {
@@ -136,10 +150,14 @@ const Console = (function () {
 
     state("connecting", "");
     element("console-reconnect").hidden = true;
-    socket = new WebSocket(url);
-    socket.binaryType = "arraybuffer";
+    const session = new WebSocket(url);
+    socket = session;
+    session.binaryType = "arraybuffer";
 
-    socket.onmessage = (event) => {
+    session.onmessage = (event) => {
+      if (socket !== session) {
+        return;
+      }
       if (typeof event.data === "string") {
         control(JSON.parse(event.data));
         return;
@@ -147,7 +165,10 @@ const Console = (function () {
       terminal.write(new Uint8Array(event.data));
     };
 
-    socket.onclose = (event) => {
+    session.onclose = (event) => {
+      if (socket !== session) {
+        return;
+      }
       socket = null;
       state("closed", "muted");
       element("console-reconnect").hidden = false;
@@ -157,8 +178,10 @@ const Console = (function () {
       terminal.blur();
     };
 
-    socket.onerror = () => {
-      state("failed", "bad");
+    session.onerror = () => {
+      if (socket === session) {
+        state("failed", "bad");
+      }
     };
   }
 
@@ -210,12 +233,7 @@ const Console = (function () {
   }
 
   function close() {
-    if (socket !== null) {
-      // Closing the socket is what ends the session: the node terminates the
-      // ssh it started as soon as the stream goes away.
-      socket.close();
-      socket = null;
-    }
+    leave();
     element("console-modal").hidden = true;
   }
 

@@ -317,17 +317,42 @@
     note.hidden = reading.warnings.length === 0;
   }
 
+  // The last question asked, and the one the lines on screen answer. A journal
+  // takes seconds to read, and an operator who narrows the question meanwhile
+  // must not be shown what the one before it found.
+  let asked = null;
+  let drawn = null;
+
   async function read() {
     const state = query();
+    const question = state.toString();
     remember(state);
     show("loading", true);
+    const asking = {};
+    asked = asking;
     try {
       const reading = await API.get(apiPath(state));
+      if (asked !== asking) {
+        return;
+      }
       renderNote(reading);
       renderEntries(reading);
+      drawn = question;
       showBanner("");
+    } catch (failure) {
+      if (asked !== asking) {
+        return;
+      }
+      if (drawn !== question) {
+        // Lines under controls that ask for something else read as its answer.
+        ["table", "empty", "note"].forEach((id) => show(id, false));
+        element("lead").textContent = "";
+      }
+      throw failure;
     } finally {
-      show("loading", false);
+      if (asked === asking) {
+        show("loading", false);
+      }
     }
   }
 

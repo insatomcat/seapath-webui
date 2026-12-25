@@ -19,8 +19,17 @@
   const cancel = document.getElementById("bookmark-cancel");
   const hide = document.getElementById("bookmark-hide");
 
-  // The index of the bookmark the form is editing, or null when it adds one.
+  // The bookmark the form is editing, or null when it adds one. As it was read
+  // rather than by its place, which another tab may change meanwhile.
   let editing = null;
+
+  function placeOf(bookmark, bookmarks) {
+    return bookmark === null
+      ? -1
+      : bookmarks.findIndex(
+          (item) => item.name === bookmark.name && item.url === bookmark.url
+        );
+  }
 
   function say(message) {
     banner.textContent = message;
@@ -75,7 +84,7 @@
     if (!bookmark) {
       return;
     }
-    editing = index;
+    editing = bookmark;
     nameInput.value = bookmark.name;
     urlInput.value = bookmark.url;
     formTitle.textContent = "Edit " + bookmark.name;
@@ -92,10 +101,8 @@
     }
     bookmarks.splice(index, 1);
     if (store(bookmarks)) {
-      if (editing === index) {
+      if (placeOf(editing, [bookmark]) === 0) {
         reset();
-      } else if (editing !== null && editing > index) {
-        editing -= 1;
       }
       render();
     }
@@ -157,8 +164,9 @@
     }
     say("");
     const bookmarks = load();
-    if (editing !== null && bookmarks[editing]) {
-      bookmarks[editing] = { name, url };
+    const place = placeOf(editing, bookmarks);
+    if (place !== -1) {
+      bookmarks[place] = { name, url };
     } else {
       bookmarks.push({ name, url });
     }

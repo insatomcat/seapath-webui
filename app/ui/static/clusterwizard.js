@@ -40,6 +40,11 @@ const ClusterWizard = (function () {
     probing: null,
     answers: {},
     proposal: null,
+    // Whether the proposal holds every answer given, which it does not while
+    // the one that adds the last is on its way, nor when that one failed.
+    settled: false,
+    // The field being typed in, whose text is not an answer yet.
+    typing: null,
     // The questions shown first. A question joins when the service is unsure
     // of it and never leaves, so answering one does not move it under the
     // fold while the operator is reading it.
@@ -86,6 +91,34 @@ const ClusterWizard = (function () {
     element(id).hidden = !on;
   }
 
+  // The last question asked of the node under each name. An answer to an earlier
+  // one, or to one asked before the operator moved to another step, is about
+  // machines or answers that are no longer the ones on screen, and is dropped.
+  const latest = {};
+
+  function asking(name) {
+    const asked = {};
+    latest[name] = asked;
+    return () => latest[name] === asked;
+  }
+
+  const LOADING = [
+    "cluster-scan-loading",
+    "cluster-access-loading",
+    "cluster-host-keys-loading",
+    "cluster-survey-loading",
+    "cluster-propose-loading",
+  ];
+
+  function askNothing() {
+    Object.keys(latest).forEach((name) => delete latest[name]);
+    LOADING.forEach((id) => busy(id, false));
+    element("cluster-scan").disabled = false;
+  }
+
+  // What leaves this window while an act is on its way, which waits for it.
+  const LEAVING = ["cluster-cancel", "cluster-back", "cluster-next"];
+
   // A machine's name, with its address when another machine of the choice
   // carries the same one, as every machine fresh from the ISO does.
   function hostname(address) {
@@ -122,18 +155,27 @@ const ClusterWizard = (function () {
     const extra = element("cluster-extra")
       .value.split(/[\s,]+/)
       .filter(Boolean);
+    const current = asking("scan");
     showError("");
     busy("cluster-scan-loading", true);
     element("cluster-scan").disabled = true;
+    let answer = null;
+    let failed = null;
     try {
-      state.scan = await API.post("/inventory/wizard/scan", { addresses: extra });
+      answer = await API.post("/inventory/wizard/scan", { addresses: extra });
     } catch (failure) {
-      showError(failure.message);
-      return;
-    } finally {
-      busy("cluster-scan-loading", false);
-      element("cluster-scan").disabled = false;
+      failed = failure;
     }
+    if (!current()) {
+      return;
+    }
+    busy("cluster-scan-loading", false);
+    element("cluster-scan").disabled = false;
+    if (failed) {
+      showError(failed.message);
+      return;
+    }
+    state.scan = answer;
     const found = state.scan.machines.map((machine) => machine.address);
     state.chosen = state.chosen.filter((address) => found.includes(address));
     if (state.chosen.length <= 1) {
@@ -279,18 +321,27 @@ const ClusterWizard = (function () {
   // Step 2: access
 
   async function renderAccess() {
+    const current = asking("access");
     busy("cluster-access-loading", true);
+    let answers = null;
+    let failed = null;
     try {
-      [state.wizard, state.siteKey] = await Promise.all([
+      answers = await Promise.all([
         API.get("/inventory/wizard"),
         API.get("/trust/site-key"),
       ]);
     } catch (failure) {
-      showError(failure.message);
-      return;
-    } finally {
-      busy("cluster-access-loading", false);
+      failed = failure;
     }
+    if (!current()) {
+      return;
+    }
+    busy("cluster-access-loading", false);
+    if (failed) {
+      showError(failed.message);
+      return;
+    }
+    [state.wizard, state.siteKey] = answers;
     const peers = state.chosen.filter((address) => address !== state.wizard.address);
     renderSiteKey();
 
@@ -310,14 +361,21 @@ const ClusterWizard = (function () {
     element("cluster-host-keys-state").textContent =
       "Not accepted yet for " + names(missing) + ".";
     busy("cluster-host-keys-loading", true);
+    let keys = [];
     try {
-      state.keys = await API.post("/trust/host-keys/scan", { addresses: missing });
+      keys = await API.post("/trust/host-keys/scan", { addresses: missing });
     } catch (failure) {
-      showError(failure.message);
-      return;
-    } finally {
-      busy("cluster-host-keys-loading", false);
+      failed = failure;
     }
+    if (!current()) {
+      return;
+    }
+    busy("cluster-host-keys-loading", false);
+    if (failed) {
+      showError(failed.message);
+      return;
+    }
+    state.keys = keys;
     state.keys.forEach((key) => {
       body.append(
         row([
@@ -343,7 +401,9 @@ const ClusterWizard = (function () {
     button.disabled = true;
     showError("");
     try {
-      await API.post("/trust/host-keys", { keys: state.keys });
+      await Chrome.answering(LEAVING, () =>
+        API.post("/trust/host-keys", { keys: state.keys })
+      );
       await renderAccess();
     } catch (failure) {
       showError(failure.message);
@@ -387,7 +447,10 @@ const ClusterWizard = (function () {
     button.disabled = true;
     showError("");
     try {
-      await API.put("/trust/site-key", { material: await file.text() });
+      const material = await file.text();
+      await Chrome.answering(LEAVING, () =>
+        API.put("/trust/site-key", { material })
+      );
       element("cluster-site-key-file").value = "";
       await renderAccess();
     } catch (failure) {
@@ -401,7 +464,7 @@ const ClusterWizard = (function () {
     button.disabled = true;
     showError("");
     try {
-      await API.del("/trust/site-key");
+      await Chrome.answering(LEAVING, () => API.del("/trust/site-key"));
       await renderAccess();
     } catch (failure) {
       showError(failure.message);
@@ -424,18 +487,27 @@ const ClusterWizard = (function () {
     state.proposal = null;
     element("cluster-read").hidden = true;
     renderProbe();
+    const current = asking("survey");
     busy("cluster-survey-loading", true);
+    let answer = null;
+    let failed = null;
     try {
-      state.survey = await API.post("/inventory/wizard/survey", {
+      answer = await API.post("/inventory/wizard/survey", {
         addresses: state.chosen,
       });
-      state.surveyed = key;
     } catch (failure) {
-      showError(failure.message);
-      return;
-    } finally {
-      busy("cluster-survey-loading", false);
+      failed = failure;
     }
+    if (!current()) {
+      return;
+    }
+    busy("cluster-survey-loading", false);
+    if (failed) {
+      showError(failed.message);
+      return;
+    }
+    state.survey = answer;
+    state.surveyed = key;
     renderRead();
   }
 
@@ -516,9 +588,9 @@ const ClusterWizard = (function () {
     element("cluster-probe-confirm").hidden = true;
     showError("");
     try {
-      const started = await API.post("/inventory/wizard/probe", {
-        targets: probeTargets(),
-      });
+      const started = await Chrome.answering(LEAVING, () =>
+        API.post("/inventory/wizard/probe", { targets: probeTargets() })
+      );
       state.probing = started.run_id;
       state.probe = null;
       state.proposal = null;
@@ -527,19 +599,30 @@ const ClusterWizard = (function () {
       return;
     }
     renderProbe();
-    poll();
+    poll(state.probing);
   }
 
-  async function poll() {
-    const id = state.probing;
-    if (!id || element("cluster-modal").hidden) {
+  async function poll(id) {
+    if (state.probing !== id || element("cluster-modal").hidden) {
       return;
     }
     let answer;
     try {
       answer = await API.get("/inventory/wizard/probe/" + encodeURIComponent(id));
     } catch (failure) {
-      showError(failure.message);
+      if (state.probing !== id) {
+        return;
+      }
+      if (failure.status === 404) {
+        state.probing = null;
+        renderProbe();
+        showError(failure.message);
+        return;
+      }
+      // The run goes on without this page, and a probe brings links up and down.
+      element("cluster-probe-state").textContent =
+        "The probe could not be read, and is asked again: " + failure.message;
+      setTimeout(() => poll(id), 3000);
       return;
     }
     if (state.probing !== id) {
@@ -547,7 +630,7 @@ const ClusterWizard = (function () {
     }
     if (GOING.includes(answer.state)) {
       element("cluster-probe-state").textContent = "The probe is " + answer.state + ".";
-      setTimeout(poll, 1000);
+      setTimeout(() => poll(id), 1000);
       return;
     }
     state.probing = null;
@@ -643,9 +726,13 @@ const ClusterWizard = (function () {
         versions[machine.address] = machine.version;
       }
     });
+    const current = asking("proposal");
+    state.settled = false;
     busy("cluster-propose-loading", true);
+    let proposal = null;
+    let failed = null;
     try {
-      state.proposal = await API.post("/inventory/wizard/proposal", {
+      proposal = await API.post("/inventory/wizard/proposal", {
         machines: state.survey.machines,
         links: state.probe ? state.probe.observations : [],
         this_address: state.survey.this_address,
@@ -653,11 +740,19 @@ const ClusterWizard = (function () {
         answers: state.answers,
       });
     } catch (failure) {
-      showError(failure.message);
-      return;
-    } finally {
-      busy("cluster-propose-loading", false);
+      failed = failure;
     }
+    if (!current()) {
+      return;
+    }
+    busy("cluster-propose-loading", false);
+    if (failed) {
+      showError(failed.message);
+      return;
+    }
+    showError("");
+    state.settled = true;
+    state.proposal = proposal;
     state.proposal.questions.forEach((question) => {
       // A password comes back hashed, and the hash is the answer from now on:
       // the clear text leaves this page with the one request that hashed it.
@@ -833,6 +928,9 @@ const ClusterWizard = (function () {
   function renderQuestions() {
     const proposal = state.proposal;
     const focused = document.activeElement ? document.activeElement.id : "";
+    // Typed since the last answer left, and read before the field is drawn again.
+    const typed =
+      state.typing && state.typing.id === focused ? state.typing.value : null;
 
     // The rules speak per machine, and three machines fresh from one ISO
     // draw the same remark three times: said once, naming the three.
@@ -887,6 +985,10 @@ const ClusterWizard = (function () {
 
     if (focused && element(focused)) {
       element(focused).focus();
+      if (typed !== null) {
+        state.typing = element(focused);
+        state.typing.value = typed;
+      }
     }
   }
 
@@ -944,6 +1046,13 @@ const ClusterWizard = (function () {
       }
     }
     if (step === 3) {
+      if (!state.settled) {
+        // On its way, or asked for again when it failed.
+        if (element("cluster-propose-loading").hidden) {
+          propose();
+        }
+        return "The inventory is being written with your last answer.";
+      }
       if (!state.proposal || !state.proposal.document) {
         const error = state.proposal
           ? state.proposal.notes.find((note) => note.level === "error")
@@ -958,6 +1067,7 @@ const ClusterWizard = (function () {
   }
 
   function show(step) {
+    askNothing();
     state.step = step;
     document.querySelectorAll("#cluster-modal .wizard-page").forEach((page) => {
       page.hidden = Number(page.dataset.page) !== step;
@@ -1011,6 +1121,13 @@ const ClusterWizard = (function () {
   });
   element("cluster-site-key-go").addEventListener("click", uploadSiteKey);
   element("cluster-site-key-remove").addEventListener("click", removeSiteKey);
+  ["cluster-asked", "cluster-defaults-list"].forEach((id) => {
+    element(id).addEventListener("input", (event) => {
+      state.typing = event.target;
+    });
+    // Before the listener of the field itself, which sends the answer.
+    element(id).addEventListener("change", () => (state.typing = null), true);
+  });
   element("cluster-probe-go").addEventListener("click", askProbe);
   element("cluster-probe-yes").addEventListener("click", launchProbe);
   element("cluster-probe-no").addEventListener("click", () => {
@@ -1043,6 +1160,8 @@ const ClusterWizard = (function () {
     state.probing = null;
     state.answers = {};
     state.proposal = null;
+    state.settled = false;
+    state.typing = null;
     state.prominent = new Set();
     element("cluster-extra").value = "";
     element("cluster-site-key-file").value = "";

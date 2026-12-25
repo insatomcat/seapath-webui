@@ -28,6 +28,18 @@ const API = (function () {
   // today means `If-Match`: a write that names the version it was made against
   // so two browsers cannot silently overwrite each other.
   async function request(method, path, body, extra) {
+    return unwrap(await sent(method, path, body, extra));
+  }
+
+  // The answer itself, for a file of the folder or a diff, which are text and
+  // carry their commit in a header. A refusal is thrown: its body would
+  // otherwise be taken for the file.
+  async function answered(method, path, body, extra) {
+    const response = await sent(method, path, body, extra);
+    return response.ok ? response : unwrap(response);
+  }
+
+  async function sent(method, path, body, extra) {
     const headers = { Accept: "application/json" };
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -37,9 +49,8 @@ const API = (function () {
     }
     Object.assign(headers, extra || {});
 
-    let response;
     try {
-      response = await fetch("api/v1" + path, {
+      return await fetch("api/v1" + path, {
         method,
         headers,
         credentials: "same-origin",
@@ -48,8 +59,6 @@ const API = (function () {
     } catch (error) {
       throw unreachable(error);
     }
-
-    return unwrap(response);
   }
 
   // The body is the file itself, streamed by the browser. A multipart form
@@ -203,6 +212,7 @@ const API = (function () {
     post: (path, body, extra) => request("POST", path, body, extra),
     put: (path, body, extra) => request("PUT", path, body, extra),
     del: (path) => request("DELETE", path),
+    answered,
     upload,
     csrfToken,
   };

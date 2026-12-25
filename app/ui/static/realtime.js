@@ -708,6 +708,9 @@
 
   function drawPool(pool) {
     element("map-loading").hidden = true;
+    // The core it describes is about to be drawn again, and a cell taken off
+    // the page never says the pointer left it.
+    hideTip();
     state.poolCommit = pool.inventory_commit;
 
     // The same reading answers both panels, so the cluster is asked once. Each

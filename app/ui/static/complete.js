@@ -312,9 +312,18 @@ const Complete = (function () {
       area.setAttribute("aria-activedescendant", "completion-" + chosen);
     }
 
+    // Whether the caret still ends the name the list was opened on. A click or
+    // an arrow moves it without typing anything, and taking a name from there
+    // would replace every line in between.
+    function current() {
+      const found = context(area);
+      return found !== null && found.from === at;
+    }
+
     function accept(index) {
       const term = open[index];
-      if (!term) {
+      if (!term || !current()) {
+        close();
         return;
       }
       const caret = area.selectionStart;
@@ -374,6 +383,10 @@ const Complete = (function () {
     // spaces.
     area.addEventListener("keydown", (event) => {
       if (list.hidden) {
+        return;
+      }
+      if (!current()) {
+        close();
         return;
       }
       if (event.key === "Escape") {

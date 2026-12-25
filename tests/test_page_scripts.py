@@ -29,9 +29,23 @@ from app.cluster.ha import (
     PacemakerResource,
 )
 from app.cluster.libvirt import LibvirtDomain
+from app.hosts.models import CpuReading, NetworkReading, NodeIdentity
+from app.hosts.survey import SurveyedMachine
+from app.inventory.clusterproposal import Question
+from app.inventory.ptp import GroupChoice, MachinePtp, PtpSurvey
+from app.inventory.replication import Replica
+from app.inventory.wizard import (
+    FoundMachine,
+    ProbeAnswer,
+    ProposalAnswer,
+    ScanAnswer,
+    SurveyAnswer,
+    WizardState,
+)
 from app.runs.models import RunRecord
 from app.services.containers import ContainersView, ContainerView, ScopeOption
 from app.services.deliveries import StagedDelivery
+from app.services.logs import MachineAnswer, Reading
 from app.services.vms import GuestsView, GuestView
 from tests.conftest import sign_in
 
@@ -39,11 +53,14 @@ HERE = Path(__file__).parent / "pages"
 
 PAGES = (
     "backup",
+    "bookmarks",
     "cluster",
     "containers",
     "deployment",
     "inventory",
+    "logs",
     "node",
+    "overview",
     "realtime",
     "runs",
     "updates",
@@ -60,8 +77,12 @@ READINGS = (
     "/inventory",
     "/inventory/folder",
     "/inventory/history?limit=20",
+    "/inventory/ptp",
     "/inventory/references",
+    "/inventory/replicas",
+    "/logs/sources",
     "/node",
+    "/node/console",
     "/node/cpu",
     "/node/disks",
     "/node/network",
@@ -76,6 +97,7 @@ READINGS = (
     "/trust/host-keys",
     "/trust/public-key",
     "/trust/site-key",
+    "/usage",
     "/vms",
 )
 
@@ -95,6 +117,25 @@ SAMPLES: tuple[BaseModel, ...] = (
     PacemakerResource(id="resource"),
     LocationConstraint(id="constraint"),
     RunRecord(id="run", playbook="p.yaml", playbook_id="p", launched_by="admin"),
+    Reading(),
+    MachineAnswer(host="machine", address="10.0.0.1", answered=True),
+    Replica(host="machine", address="10.0.0.1", status="behind"),
+    PtpSurvey(),
+    MachinePtp(host="machine"),
+    GroupChoice(name="hypervisors", hosts=["machine"]),
+    WizardState(hostname="machine", site_key=True),
+    ScanAnswer(network="10.0.0.0/24", asked=3, whole=True, machines=[], site_key=True),
+    FoundMachine(address="10.0.0.1", host_key="accepted"),
+    SurveyAnswer(machines=[]),
+    SurveyedMachine(
+        address="10.0.0.1",
+        identity=NodeIdentity(hostname="machine"),
+        cpu=CpuReading(),
+        network=NetworkReading(),
+    ),
+    ProbeAnswer(run_id="probe", state="running"),
+    ProposalAnswer(),
+    Question(id="question", section="network", kind="text", label="Question"),
 )
 
 
@@ -106,7 +147,7 @@ def rendered(client: TestClient, tmp_path: Path) -> Path:
     for role in ROLES:
         sign_in(client, role)
         for page in PAGES:
-            response = client.get(f"/{page}")
+            response = client.get("/" if page == "overview" else f"/{page}")
             assert response.status_code == 200, page
             (held / f"{page}.{role}.html").write_text(response.text)
     answers = {}
@@ -131,7 +172,14 @@ def test_the_scripts_of_the_pages(name: str, rendered: Path) -> None:
         pytest.skip(missing)
 
     done = subprocess.run(
-        [node, "--test", "--test-reporter=spec", str(HERE / name)],
+        [
+            node,
+            # The graphic console imports its library when it is opened.
+            "--experimental-vm-modules",
+            "--test",
+            "--test-reporter=spec",
+            str(HERE / name),
+        ],
         env={**os.environ, "SEAPATH_WEBUI_PAGES": str(rendered)},
         capture_output=True,
         text=True,
