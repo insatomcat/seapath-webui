@@ -181,8 +181,17 @@ class FakeDisplay:
         if kind == 0:
             bpp, _, big, true_colour = body[4:8]
             red, green, blue = struct.unpack(">HHH", body[8:14])
-            shifts = tuple(body[14:17])
-            self._format = (bpp, bool(big), red, green, blue, *shifts)
+            red_shift, green_shift, blue_shift = body[14:17]
+            self._format = (
+                bpp,
+                bool(big),
+                red,
+                green,
+                blue,
+                red_shift,
+                green_shift,
+                blue_shift,
+            )
             if not true_colour:
                 self._format = (32, False, 255, 255, 255, 16, 8, 0)
         elif kind == 3:

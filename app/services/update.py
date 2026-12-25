@@ -197,7 +197,7 @@ class UpdateService:
         machines = self._pinnable()
         image = self._wanted_image()
         repository = repository_of(image) if image else None
-        if repository is None:
+        if image is None or repository is None:
             return AvailableRelease(
                 machines=list(machines),
                 reason=(

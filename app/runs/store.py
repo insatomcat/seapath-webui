@@ -16,6 +16,7 @@ of this service: there is no database anywhere.
 
 from __future__ import annotations
 
+import builtins
 import gzip
 import json
 import logging
@@ -201,7 +202,7 @@ class RunStore:
                     del self._read[min(self._read)]
         return record.model_copy()
 
-    def list(self, limit: int = 50) -> list[RunRecord]:
+    def list(self, limit: int = 50) -> builtins.list[RunRecord]:
         """The newest runs, most recent first.
 
         The directory names are the run ids, which are timestamps, so the newest
@@ -327,7 +328,7 @@ class RunStore:
         lines = self._lock_lines()
         return lines[0] if lines and lines[0] else None
 
-    def _lock_lines(self) -> list[str]:
+    def _lock_lines(self) -> builtins.list[str]:
         try:
             return (self._root / LOCK_NAME).read_text().splitlines()
         except OSError:
@@ -335,7 +336,7 @@ class RunStore:
 
     # Recovery
 
-    def reconcile(self) -> list[RunRecord]:
+    def reconcile(self) -> builtins.list[RunRecord]:
         """Close out runs that the service was in the middle of when it died.
 
         Called at every start. A record left saying `running` is a run whose
@@ -425,7 +426,7 @@ class RunStore:
                 )
                 temporary.unlink(missing_ok=True)
 
-    def prune(self) -> list[str]:
+    def prune(self) -> builtins.list[str]:
         """Delete the runs older than the `kept` newest, and say which.
 
         Called when a run is created and at every start, so the history never

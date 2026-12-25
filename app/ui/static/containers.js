@@ -303,7 +303,7 @@
         "/containers/" + encodeURIComponent(container.name) + "/files"
       );
       const files = answer.files || [];
-      const buttons = files.map((file, index) => {
+      const buttons = files.map((file) => {
         const button = document.createElement("button");
         button.type = "button";
         button.setAttribute("role", "tab");

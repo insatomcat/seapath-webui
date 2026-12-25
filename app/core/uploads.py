@@ -13,14 +13,14 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterable
-from typing import BinaryIO
+from typing import IO
 
 # A body arrives in pieces of 64 kilobytes at most, and going to a thread for
 # each would cost more than writing it.
 _WRITE_BYTES = 1024 * 1024
 
 
-async def receive(handle: BinaryIO, chunks: AsyncIterable[bytes]) -> int:
+async def receive(handle: IO[bytes], chunks: AsyncIterable[bytes]) -> int:
     """Write an upload as it arrives, and say how many bytes it held."""
     received = 0
     held = bytearray()

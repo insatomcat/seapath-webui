@@ -166,10 +166,10 @@ def parse_disk_usage(result: str) -> list[ImageUsage]:
             raise RbdUnavailable(
                 f"rbd answered something that is not JSON: {error}"
             ) from error
-        rows = document.get("images") if isinstance(document, dict) else None
-        if not isinstance(rows, list):
+        listed = document.get("images") if isinstance(document, dict) else None
+        if not isinstance(listed, list):
             raise RbdUnavailable("rbd du answered without a list of images.")
-        images.extend(rows)
+        images.extend(listed)
     # A snapshot is a row of its own, carrying the image name and a `snapshot`
     # key, and the image's row is the one without it. Both are collected under
     # the image name: the rows are deltas, so the sum is what an export writes

@@ -75,10 +75,6 @@ class RealtimeConformance(Reading):
     reading: RealtimeReading
     cpu: CpuReading
 
-    @property
-    def warning_count(self) -> int:
-        return sum(1 for check in self.checks if check.status is Status.WARNING)
-
 
 class AllocationStrategy(str, Enum):
     """How `seapath-alloc` orders the isolated threads it hands out.

@@ -26,12 +26,6 @@
   // same role that starts and stops a guest.
   let canAct = false;
 
-  // The last reading, kept because the buttons are built from it: a move needs
-  // the members it may send a resource to, and a standby needs to know whether
-  // the machine is the last one online. Read once per page load, the way
-  // everything else here is.
-  let reading = null;
-
   function element(id) {
     return document.getElementById(id);
   }
@@ -1004,7 +998,6 @@
   const STORAGE = "storage";
 
   function drawCluster(cluster) {
-    reading = cluster;
     renderMembers(cluster);
     renderResources(cluster);
   }

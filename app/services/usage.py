@@ -236,12 +236,12 @@ def step(previous: MachineUsage | None, current: MachineUsage, at: float) -> Ste
     """
     point = UsagePoint(at=at)
     node = current.node
-    if node is not None and node.memory.total_bytes:
+    if node is not None and (total := node.memory.total_bytes):
         memory = node.memory
         if memory.available_bytes is not None:
             point.memory = MemoryPoint(
-                total=memory.total_bytes,
-                used=memory.total_bytes - memory.available_bytes,
+                total=total,
+                used=total - memory.available_bytes,
                 reserved=memory.hugepages_total_bytes or 0,
             )
 
@@ -292,23 +292,23 @@ def step(previous: MachineUsage | None, current: MachineUsage, at: float) -> Ste
                 )
         old_disks = {disk.device: disk for disk in (old_node.disks if old_node else [])}
         for disk in node.disks:
-            before = old_disks.get(disk.device)
+            old_disk = old_disks.get(disk.device)
             disks.append(
                 DiskRates(
                     device=disk.device,
                     read=(
-                        rate(before.read_bytes, disk.read_bytes, seconds)
-                        if before
+                        rate(old_disk.read_bytes, disk.read_bytes, seconds)
+                        if old_disk
                         else None
                     ),
                     write=(
-                        rate(before.written_bytes, disk.written_bytes, seconds)
-                        if before
+                        rate(old_disk.written_bytes, disk.written_bytes, seconds)
+                        if old_disk
                         else None
                     ),
                     busy=(
-                        rate(before.io_time_seconds, disk.io_time_seconds, seconds)
-                        if before
+                        rate(old_disk.io_time_seconds, disk.io_time_seconds, seconds)
+                        if old_disk
                         else None
                     ),
                 )
@@ -318,17 +318,17 @@ def step(previous: MachineUsage | None, current: MachineUsage, at: float) -> Ste
         }
         physical: list[InterfaceRates] = []
         for link in node.interfaces:
-            before = old_links.get(link.device)
+            old_link = old_links.get(link.device)
             rates = InterfaceRates(
                 device=link.device,
                 receive=(
-                    rate(before.receive_bytes, link.receive_bytes, seconds)
-                    if before
+                    rate(old_link.receive_bytes, link.receive_bytes, seconds)
+                    if old_link
                     else None
                 ),
                 transmit=(
-                    rate(before.transmit_bytes, link.transmit_bytes, seconds)
-                    if before
+                    rate(old_link.transmit_bytes, link.transmit_bytes, seconds)
+                    if old_link
                     else None
                 ),
             )

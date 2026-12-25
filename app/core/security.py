@@ -53,10 +53,6 @@ def derive_cookie_names(settings: Settings, secret: bytes) -> CookieNames:
     )
 
 
-def get_settings_from(connection: HTTPConnection) -> Settings:
-    return connection.app.state.settings
-
-
 def get_sessions_from(connection: HTTPConnection) -> SessionStore:
     return connection.app.state.sessions
 

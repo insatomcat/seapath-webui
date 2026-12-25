@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from enum import Enum
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -692,7 +693,11 @@ def _clock_sync(reading: ClockReading, declared: NodeConfig | None) -> Check:
         else Kind.ADVICE
     )
     sources = _sources(declared)
-    base = {"id": "clock_sync", "title": "Clock synchronisation", "kind": kind}
+    base: dict[str, Any] = {
+        "id": "clock_sync",
+        "title": "Clock synchronisation",
+        "kind": kind,
+    }
     # The unit first. The kernel keeps its synchronised flag for hours after
     # the last correction, so a clock nobody is disciplining any more still
     # reads as synchronised until the error bound runs out.

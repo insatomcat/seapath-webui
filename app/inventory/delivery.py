@@ -29,7 +29,6 @@ import hashlib
 import ipaddress
 import json
 import re
-import shutil
 import tarfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -886,17 +885,6 @@ def _named_literally(delivery: Delivery, texts: dict[str, str]) -> list[str]:
                     f"{name + suffix}."
                 )
     return findings
-
-
-def move_images(delivery: Delivery, target: Path) -> None:
-    """Move the image archives out of the staged delivery.
-
-    `target` is in the artefacts, on the same filesystem as the staging area,
-    so this is a rename rather than a copy of a few hundred megabytes.
-    """
-    target.mkdir(parents=True, exist_ok=True)
-    for image in delivery.images:
-        shutil.move(delivery.root / "images" / image.archive, target / image.archive)
 
 
 # Helpers

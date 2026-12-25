@@ -220,6 +220,8 @@ class PtyConsoleProcess:
         self._loop.add_reader(master, self._on_readable)
 
     def _on_readable(self) -> None:
+        if self._master is None:
+            return
         try:
             data = os.read(self._master, _READ_BYTES)
         except BlockingIOError:
@@ -255,15 +257,15 @@ class PtyConsoleProcess:
             try:
                 left = left[os.write(self._master, left) :]
             except BlockingIOError:
-                await self._wait_for_room()
+                await self._wait_for_room(self._master)
             except OSError:
                 # The far end is gone, which the read side reports.
                 logger.debug("Dropped console input, the terminal is closed")
                 return
 
-    async def _wait_for_room(self) -> None:
+    async def _wait_for_room(self, master: int) -> None:
         self._room = self._loop.create_future()
-        self._loop.add_writer(self._master, self._on_room)
+        self._loop.add_writer(master, self._on_room)
         try:
             await asyncio.wait_for(self._room, _STALLED_SECONDS)
         finally:

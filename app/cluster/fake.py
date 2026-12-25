@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from app.cluster import metrics
@@ -168,10 +168,10 @@ def _machine(
                 **{k: v for k, v in extra.items() if k != "state"},
             )
         )
-    for iface, irq_range, cpu in nic_irqs:
+    for iface, irq_range, served in nic_irqs:
         lines.append(
             f'seapath_alloc_irq_info{{iface="{iface}",'
-            f'irq_range="{irq_range}",cpu="{cpu}"}} 1'
+            f'irq_range="{irq_range}",cpu="{served}"}} 1'
         )
     lines.append(f"seapath_alloc_scrape_timestamp_seconds {time.time() - 4:.3f}")
     return "\n".join(lines) + "\n"
@@ -610,7 +610,7 @@ PODMAN_EXPORTERS = {
 }
 
 # Every port this service asks about, and what answers on it.
-BY_PORT: dict[int, dict[str, str | Callable[[], str]]] = {
+BY_PORT: dict[int, Mapping[str, str | Callable[[], str]]] = {
     9100: EXPORTERS,
     9177: LIBVIRT_EXPORTERS,
     9882: PODMAN_EXPORTERS,

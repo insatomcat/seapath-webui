@@ -594,7 +594,7 @@ class InventoryService:
         expected_head: str | None = None,
         group: str = GUEST_GROUP,
         replace: bool = False,
-    ) -> tuple[Commit, ValidationResult]:
+    ) -> tuple[Commit | None, ValidationResult]:
         """Add one guest to the `VMs` group, as a commit like any other.
 
         The VMs page offers this as "deploy a VM" and never as "edit the
@@ -663,7 +663,7 @@ class InventoryService:
     @one_write("_repository")
     def undeclare_guest(
         self, name: str, author: str, expected_head: str | None = None
-    ) -> tuple[Commit, ValidationResult]:
+    ) -> tuple[Commit | None, ValidationResult]:
         """Take one guest out of the `VMs` group, as a commit like any other.
 
         The inverse of `declare_guest`, checked the same way: exactly this host
@@ -709,7 +709,7 @@ class InventoryService:
         files: dict[str, bytes] | None = None,
         removed: list[str] | None = None,
         message: str | None = None,
-    ) -> tuple[Commit, ValidationResult]:
+    ) -> tuple[Commit | None, ValidationResult]:
         """Write one container's variables into the inventory, as one commit.
 
         `files` and `removed` are the companion files that change with it, a

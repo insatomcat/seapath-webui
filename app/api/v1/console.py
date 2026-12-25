@@ -38,6 +38,7 @@ import json
 import logging
 from collections.abc import Coroutine
 from dataclasses import dataclass
+from typing import Any
 
 from fastapi import APIRouter, Depends, Request, WebSocket
 
@@ -471,8 +472,8 @@ def _window(websocket: WebSocket, name: str, fallback: int) -> int:
     return _as_int(websocket.query_params.get(name), fallback)
 
 
-def _as_int(value: object, fallback: int) -> int:
+def _as_int(value: Any, fallback: int) -> int:
     try:
-        return int(value)  # type: ignore[arg-type]
+        return int(value)
     except (TypeError, ValueError):
         return fallback

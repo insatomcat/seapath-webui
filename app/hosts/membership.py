@@ -166,10 +166,10 @@ def _resolve(names: list[str], hosts: list[tuple[str, list[str]]]) -> Member:
             merged = [name for name in names if name != address]
             merged += [alias for alias in aliases if alias not in merged]
             return Member(names=merged, cluster_address=address)
-    address = next((name for name in names if _is_address(name)), None)
+    own = next((name for name in names if _is_address(name)), None)
     return Member(
-        names=[name for name in names if name != address] or names,
-        cluster_address=address,
+        names=[name for name in names if name != own] or names,
+        cluster_address=own,
     )
 
 

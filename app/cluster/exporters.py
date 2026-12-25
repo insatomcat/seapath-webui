@@ -86,8 +86,8 @@ class UrllibMetricsClient:
             return None, "no certificate is pinned for this machine"
         try:
             context = self._trust.context_for(address)
-        except TrustRefused as error:
-            return None, str(error)
+        except TrustRefused as refused:
+            return None, str(refused)
         text, error, unverified = self._get(url, timeout, context)
         if text is not None or not unverified:
             return text, error

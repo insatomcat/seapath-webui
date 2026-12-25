@@ -52,10 +52,6 @@ class SiteKey:
     fingerprint: str
     bits: int | None = None
 
-    @property
-    def path_name(self) -> str:
-        return SITE_KEY_NAME
-
 
 def private_key_file(ssh_dir: Path) -> Path:
     return ssh_dir / SITE_KEY_NAME

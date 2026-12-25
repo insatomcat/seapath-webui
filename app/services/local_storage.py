@@ -387,7 +387,8 @@ class LocalStorageService:
         for entry in self._variable(host, VARIABLE) or []:
             if not isinstance(entry, dict):
                 continue
-            lvm = entry.get("lvm") if isinstance(entry.get("lvm"), dict) else {}
+            held = entry.get("lvm")
+            lvm = held if isinstance(held, dict) else {}
             volumes.append(
                 LocalVolume(
                     name=str(entry.get("name", "")),

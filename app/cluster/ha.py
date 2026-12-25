@@ -387,10 +387,10 @@ def _nodes(series: dict[str, list[metrics.Sample]]) -> list[PacemakerNode]:
     }
     attributes: dict[str, dict[str, str]] = {}
     for sample in series.get(_ATTRIBUTES, []):
-        node = sample.labels.get("node", "")
+        holder = sample.labels.get("node", "")
         name = sample.labels.get("name", "")
-        if node and name:
-            attributes.setdefault(node, {})[name] = sample.labels.get("value", "")
+        if holder and name:
+            attributes.setdefault(holder, {})[name] = sample.labels.get("value", "")
 
     for node in found.values():
         node.flags.sort()

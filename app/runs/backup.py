@@ -58,6 +58,7 @@ import shlex
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -319,7 +320,7 @@ def play(
     staging directory into the run's own tree, where the deployment reads it
     and where `BackupService` takes it into the artefacts afterwards.
     """
-    restore = {
+    restore: dict[str, Any] = {
         "name": entry(action, name, incremental_date or full_date).title,
         # The scripts read the pool from one member and answer for all of
         # it. Which one is named rather than left to

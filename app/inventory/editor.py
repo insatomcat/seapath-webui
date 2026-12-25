@@ -34,6 +34,7 @@ from typing import Any
 
 import yaml as pyyaml
 from ruamel.yaml import YAML
+from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError as RuamelYAMLError
 from ruamel.yaml.scalarstring import DoubleQuotedScalarString, LiteralScalarString
 
@@ -155,7 +156,9 @@ def _bare_host(
     """
     for group in _group_bodies(loaded):
         hosts = group.get("hosts")
-        if not (isinstance(hosts, dict) and host in hosts and hosts[host] is None):
+        if not isinstance(hosts, CommentedMap):
+            continue
+        if host not in hosts or hosts[host] is not None:
             continue
         written = {
             variable: value for variable, value in variables.items() if not _gone(value)

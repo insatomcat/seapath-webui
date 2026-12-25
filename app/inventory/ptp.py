@@ -210,11 +210,10 @@ def plan(document: str, setup: PtpSetup) -> PtpPlan:
             if variable in _own(table, host):
                 removals.setdefault(host, []).append(variable)
 
-    shared = group is not None and len(set(interfaces.values())) == 1
     for host in targets:
         intended[host][INTERFACE] = interfaces[host]
         intended[host][VLAN] = setup.vlan
-    if shared:
+    if group is not None and len(set(interfaces.values())) == 1:
         write(Scope("group", group), INTERFACE, interfaces[targets[0]])
         remove_on_hosts(INTERFACE)
         _refuse_shadows(table, ordering, targets, INTERFACE, group)

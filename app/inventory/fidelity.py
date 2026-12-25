@@ -26,6 +26,7 @@ Four failures are caught here, and each is silent without it:
 
 from __future__ import annotations
 
+from collections.abc import Set
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -82,8 +83,8 @@ def unintended_changes(
     before: str,
     after: str,
     intended: dict[str, dict[str, Any]],
-    added: set[str] = frozenset(),
-    removed: set[str] = frozenset(),
+    added: Set[str] = frozenset(),
+    removed: Set[str] = frozenset(),
 ) -> list[Divergence]:
     """What this write changed beyond what was asked. Empty means the write is
     exactly its intent.

@@ -358,13 +358,13 @@ def _memberships(
     proposal that mixes two clusters would reform a running cluster around
     machines it does not know, so it is an error rather than a remark.
     """
-    belonging = [machine for machine in machines if machine.membership]
+    belonging = [
+        (machine, machine.membership) for machine in machines if machine.membership
+    ]
     if not belonging:
         return
     mixed = False
-    for machine in belonging:
-        membership = machine.membership
-        assert membership is not None
+    for machine, membership in belonging:
         outsiders = [
             names[other.address]
             for other in machines
@@ -391,7 +391,7 @@ def _memberships(
             Level.INFO,
             (
                 "These three machines already form a cluster, read from "
-                f"{belonging[0].membership.described()}. The proposal "
+                f"{belonging[0][1].described()}. The proposal "
                 "describes it as it stands."
             ),
         )
@@ -588,13 +588,13 @@ def _cluster_links(
     ]
     for machine in machines:
         address = machine.address
-        offered = [item.name for item in candidates(machine, admin[address][0])]
+        free = [item.name for item in candidates(machine, admin[address][0])]
         evidence = found[address][1]
         if evidence is Evidence.GUESSED:
-            borrowed = next((pair for pair in known if set(pair) <= set(offered)), None)
+            borrowed = next((pair for pair in known if set(pair) <= set(free)), None)
             # A NIC with a PTP clock of its own is kept for PTP when there is a
             # choice: it is the one that receives the grandmaster.
-            plain = sorted(offered, key=lambda name: name in machine.ptp_interfaces)
+            plain = sorted(free, key=lambda name: name in machine.ptp_interfaces)
             pairs[address] = borrowed or plain[:2]
             if len(pairs[address]) < 2:
                 evidence = Evidence.MISSING
@@ -1514,7 +1514,7 @@ def _enumerate(names: list[str]) -> str:
     return ", ".join(names[:-1]) + f" and {names[-1]}" if len(names) > 1 else names[0]
 
 
-def _scalar(value: str) -> Any:
+def _scalar(value: str | None) -> Any:
     return _as_ansible(value)
 
 

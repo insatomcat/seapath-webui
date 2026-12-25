@@ -111,7 +111,7 @@ from app.runs import backup as plays
 from app.runs import staging
 from app.runs.backup import BackupAction, BackupTarget, _readable
 from app.runs.catalogue import missing_from, role_present
-from app.runs.models import RunRecord, RunState
+from app.runs.models import RunRecord
 from app.runs.service import RunPaths, RunService
 from app.services.containers import ContainerService, InvalidContainer
 
@@ -632,16 +632,16 @@ class BackupService:
             return Estimate(error=f"{name} could not measure the pool: {error}")
 
         volumes: dict[str, Volume] = {}
-        for image in usage:
-            owner = _owner_of(image.image, containers)
+        for row in usage:
+            owner = _owner_of(row.image, containers)
             if owner is None:
                 continue
             volume = volumes.setdefault(
                 owner, Volume(name=owner, container=owner in containers)
             )
-            volume.images.append(image.image)
-            volume.used_bytes += image.used_bytes
-            volume.provisioned_bytes += image.provisioned_bytes
+            volume.images.append(row.image)
+            volume.used_bytes += row.used_bytes
+            volume.provisioned_bytes += row.provisioned_bytes
 
         measured = sorted(volumes.values(), key=lambda item: item.name)
         for volume in measured:
@@ -905,7 +905,7 @@ class BackupService:
                 intended=intended,
                 message=(
                     "webui: back up "
-                    + (variables[_variable("include_vm")] or ".*")
+                    + str(variables[_variable("include_vm")] or ".*")
                     + " to "
                     + str(variables[_variable("remote_serv")])
                 ),
@@ -1399,28 +1399,6 @@ class BackupService:
                 {"dates": held.dates},
             )
 
-    def _last_listing(self) -> RunRecord | None:
-        """The newest listing run that finished, whatever it found."""
-        for record in self._runs.list(limit=200):
-            if record.playbook_id != plays.record(BackupAction.LIST):
-                continue
-            if record.state in (RunState.RUNNING, RunState.PENDING):
-                continue
-            return record
-        return None
-
-    def _listing_text(self, record: RunRecord) -> str | None:
-        for path in self._runs.results(record.id):
-            if path.name == plays.LISTING_FILE:
-                try:
-                    return path.read_text()
-                except OSError as error:
-                    logger.warning(
-                        "The listing of run %s is unreadable: %s", record.id, error
-                    )
-                    return None
-        return None
-
 
 def _container_plans(
     document: str, target: BackupTarget, host: str | None
@@ -1557,9 +1535,9 @@ def parse_listing(text: str) -> list[FullBackup]:
             if date not in guest.dates:
                 guest.dates.append(date)
             continue
-        full = _FULL.match(name)
-        if full:
-            owner = _owner_of(full.group("image"))
+        disk = _FULL.match(name)
+        if disk:
+            owner = _owner_of(disk.group("image"))
             if owner:
                 _guest(guests, backups, directory, owner).disks += 1
 

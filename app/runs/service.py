@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import builtins
 import logging
 import random
 import re
@@ -613,7 +614,7 @@ class RunService:
 
     # Runs
 
-    def list(self, limit: int = 50) -> list[RunRecord]:
+    def list(self, limit: int = 50) -> builtins.list[RunRecord]:
         return self._store.list(limit)
 
     def get(self, run_id: str) -> RunRecord | None:
@@ -647,7 +648,7 @@ class RunService:
     def log(self, run_id: str) -> str:
         return self._store.log(run_id)
 
-    def reconcile(self) -> list[RunRecord]:
+    def reconcile(self) -> builtins.list[RunRecord]:
         recovered = self._store.reconcile()
         # A run the machine went down under never reached its own end, which is
         # where the hashes of a root password are wiped. Every run is looked
@@ -659,7 +660,9 @@ class RunService:
             )
         return recovered
 
-    def latency_results(self, run_id: str) -> list[cyclictest.CyclictestResult]:
+    def latency_results(
+        self, run_id: str
+    ) -> builtins.list[cyclictest.CyclictestResult]:
         """The cyclictest histograms a run fetched, parsed.
 
         Read from the run directory at each request rather than folded into
@@ -669,11 +672,13 @@ class RunService:
         """
         return cyclictest.read(self._store.results_dir(run_id))
 
-    def interruption_results(self, run_id: str) -> list[hwlatdetect.HwlatdetectResult]:
+    def interruption_results(
+        self, run_id: str
+    ) -> builtins.list[hwlatdetect.HwlatdetectResult]:
         """The hwlatdetect reports a run fetched, parsed."""
         return hwlatdetect.read(self._store.results_dir(run_id))
 
-    def results(self, run_id: str) -> list[Path]:
+    def results(self, run_id: str) -> builtins.list[Path]:
         """The files a run brought back, for a caller that parses its own.
 
         The two measurements are parsed here because their format is the
@@ -1146,6 +1151,8 @@ class RunService:
             # Under the lock, so the files it may rewrite are never moved
             # under a run that is reading them.
             self._before_launch()
+            if prepared.directory is None or staged is None:
+                raise RuntimeError("its files were never staged")
             if prepared.seeded is not None:
                 self._seeded.add(record.id)
                 extra_vars = {
@@ -1399,7 +1406,7 @@ class RunService:
             self._held_back(head, elsewhere)
             return _pause(head.asked)
 
-    def queued(self) -> list[RunRecord]:
+    def queued(self) -> builtins.list[RunRecord]:
         """The runs waiting for their turn, the next one first."""
         with self._queue_lock:
             return [item.record for item in self._queue]
@@ -1425,18 +1432,18 @@ class RunService:
                 self._turn.set()
                 audit_event("run.dequeued", run=run_id)
                 return record
-        record = self._store.load(run_id)
-        if record is None:
+        going = self._store.load(run_id)
+        if going is None:
             raise ApiError("unknown_run", f"There is no run {run_id}.", 404)
-        if record.finished:
+        if going.finished:
             raise ApiError(
-                "run_finished", f"Run {run_id} is already {record.state.value}.", 409
+                "run_finished", f"Run {run_id} is already {going.state.value}.", 409
             )
         self._cancelled.add(run_id)
         audit_event("run.cancel_requested", run=run_id)
         return record
 
-    def undeclared(self, playbook_id: str, names: list[str]) -> str | None:
+    def undeclared(self, playbook_id: str, names: builtins.list[str]) -> str | None:
         """Why the installed collection would ignore one of these variables.
 
         Asked at launch, and by a caller that commits before it launches, so
@@ -1451,10 +1458,8 @@ class RunService:
             name
             for name in names
             if name in specs
-            and specs[name].role
-            and not catalogue.role_declares(
-                self._paths.collections_path, specs[name].role, name
-            )
+            and (role := specs[name].role)
+            and not catalogue.role_declares(self._paths.collections_path, role, name)
         ]
         if not ignored:
             return None
@@ -1823,7 +1828,7 @@ class RunService:
             opening += " ".join(said) + " "
         return opening + self._connection_advice(unreachable)
 
-    def _connection_advice(self, unreachable: list[str]) -> str:
+    def _connection_advice(self, unreachable: builtins.list[str]) -> str:
         """Where to look for a connection that never opened.
 
         A guest is worth its own sentence. The machines carry the trust this

@@ -215,9 +215,7 @@ def _query(
 
 
 def _since(since: datetime | None) -> datetime:
-    if since is None:
-        return datetime.now(UTC) - DEFAULT_WINDOW
-    return _utc(since)
+    return _utc(since) or datetime.now(UTC) - DEFAULT_WINDOW
 
 
 def _utc(moment: datetime | None) -> datetime | None:

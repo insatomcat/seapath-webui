@@ -660,8 +660,11 @@ class ContainerService:
             )
 
         if pacemaker:
-            return self.write_workload(
-                name, {"quadlets": [source]}, author, expected_head
+            return _changed(
+                name,
+                self.write_workload(
+                    name, {"quadlets": [source]}, author, expected_head
+                ),
             )
 
         table = groups(document)
@@ -682,7 +685,7 @@ class ContainerService:
         commit, _ = self._inventory.declare_container(
             name, writes, intended, author, expected_head
         )
-        return commit
+        return _changed(name, commit)
 
     def _writes(
         self,
@@ -721,11 +724,12 @@ class ContainerService:
         files: dict[str, bytes] | None = None,
         removed: list[str] | None = None,
         message: str | None = None,
-    ) -> Commit:
+    ) -> Commit | None:
         """Write one workload of `cluster_containers`, its files with it.
 
         The entry replaces the one of the same name, so a caller updating a
-        workload passes the whole of it.
+        workload passes the whole of it. None where the inventory already said
+        exactly this, a delivery installed twice for one.
         """
         document = self._inventory.raw()
         writes, intended = self._workload_writes(document, name, spec)
@@ -824,15 +828,18 @@ class ContainerService:
             if remove_rbd
             else "Its RBD image stays in the pool, and in the backups."
         )
-        return self.write_workload(
+        return _changed(
             name,
-            marked,
-            author,
-            expected_head,
-            message=(
-                f"containers: remove {name}\n\n"
-                f"The next run of {WORKLOAD_PLAYBOOK} stops it and takes it off "
-                f"every node. {kept}"
+            self.write_workload(
+                name,
+                marked,
+                author,
+                expected_head,
+                message=(
+                    f"containers: remove {name}\n\n"
+                    f"The next run of {WORKLOAD_PLAYBOOK} stops it and takes it off "
+                    f"every node. {kept}"
+                ),
             ),
         )
 
@@ -893,16 +900,19 @@ class ContainerService:
                 f"{written}: its image was grown outside the inventory. Give a "
                 "larger size."
             )
-        return self.write_workload(
+        return _changed(
             name,
-            {**spec, "rbd": {**rbd, "size": written}},
-            author,
-            expected_head,
-            message=(
-                f"containers: grow the RBD image of {name} to {written}\n\n"
-                f"From {current_text}. The next run of {WORKLOAD_PLAYBOOK} "
-                "resizes the image and grows its filesystem online on the node "
-                "that has it mounted, or on the next node that mounts it."
+            self.write_workload(
+                name,
+                {**spec, "rbd": {**rbd, "size": written}},
+                author,
+                expected_head,
+                message=(
+                    f"containers: grow the RBD image of {name} to {written}\n\n"
+                    f"From {current_text}. The next run of {WORKLOAD_PLAYBOOK} "
+                    "resizes the image and grows its filesystem online on the node "
+                    "that has it mounted, or on the next node that mounts it."
+                ),
             ),
         )
 
@@ -1071,7 +1081,10 @@ class ContainerService:
             for key, value in entry.items()
             if key not in ("state", "remove_rbd", "retire_rbd")
         }
-        return self.write_workload(name, spec, author, files=written, message=message)
+        return _changed(
+            name,
+            self.write_workload(name, spec, author, files=written, message=message),
+        )
 
     def _workload_writes(
         self, document: str, name: str, spec: dict[str, Any]
@@ -1353,6 +1366,13 @@ def _variable(quadlet: quadlets.Quadlet) -> str:
     return quadlets.WORKLOADS_VARIABLE if quadlet.workload else quadlets.UPLOAD_VARIABLE
 
 
+def _changed(name: str, commit: Commit | None) -> Commit:
+    """The commit of a write that has to move the inventory."""
+    if commit is None:
+        raise InvalidContainer(f"The inventory already says exactly this of {name}.")
+    return commit
+
+
 def _fill(entry: QuadletFile, reference: Reference | None) -> QuadletFile:
     """The file's text in `entry`, or the sentence saying why it is not."""
     try:
@@ -1361,7 +1381,7 @@ def _fill(entry: QuadletFile, reference: Reference | None) -> QuadletFile:
         entry.error = str(error)
         return entry
     entry.where = reference.where.value if reference and reference.where else ""
-    entry.path = reference.resolved if reference else ""
+    entry.path = (reference.resolved or "") if reference else ""
     return entry
 
 

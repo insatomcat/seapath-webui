@@ -246,17 +246,6 @@ def _group_hosts(group: Any) -> dict[str, Any]:
     return hosts if isinstance(hosts, dict) else {}
 
 
-def _group_host_names(group: Any) -> list[str]:
-    return list(_group_hosts(group))
-
-
-def _group_vars(group: Any) -> dict[str, Any]:
-    if not isinstance(group, dict):
-        return {}
-    variables = group.get("vars")
-    return variables if isinstance(variables, dict) else {}
-
-
 def _as_list(value: Any) -> list[str]:
     if value is None:
         return []

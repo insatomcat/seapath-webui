@@ -239,10 +239,6 @@ class GuestView(BaseModel):
     domain.
     """
 
-    @property
-    def missing_files(self) -> list[Reference]:
-        return [reference for reference in self.files if not reference.found]
-
 
 class DisplaysView(BaseModel):
     """Which guests have a VNC display, from the XML that defines them."""
@@ -711,6 +707,8 @@ class VmService:
                 "`colocated_vms`. Take it out of that list first."
             )
         commit, _ = self._inventory.undeclare_guest(name, author, expected_head)
+        if commit is None:
+            raise UnknownGuest(f"{name} is no longer in the inventory.")
         return commit
 
     def forget_created(
@@ -906,6 +904,7 @@ class VmService:
             root = roots.get(reference.where) if reference.where else None
             if (
                 reference.variable not in guest.creation
+                or reference.where is None
                 or root is None
                 or not reference.resolved
             ):
@@ -1000,14 +999,14 @@ class VmService:
             # file redefines the first guest's domain, disk path and MAC
             # included. `vm_manager` rewrites the name in a cluster, which is
             # why this is a standalone rule.
+            inventory = state.inventory
             sharing = sorted(
                 other
-                for other, entry in (
-                    state.inventory.guests.items() if state.inventory else []
-                )
+                for other, entry in (inventory.guests.items() if inventory else [])
                 if other != name
                 and entry.vm_template == template
-                and state.inventory.deployment_of(other) is Mode.STANDALONE
+                and inventory is not None
+                and inventory.deployment_of(other) is Mode.STANDALONE
             )
             if sharing:
                 raise InvalidGuest(
@@ -1049,9 +1048,9 @@ class VmService:
             # already hands out. A duplicate here is a guest that half works on
             # somebody else's network, and the entry is written once.
             addresses, macs = _taken(state.inventory)
-            wrong = cloudinit.refusal(name, network, addresses, macs)
-            if wrong:
-                raise InvalidGuest(wrong)
+            refused = cloudinit.refusal(name, network, addresses, macs)
+            if refused:
+                raise InvalidGuest(refused)
 
         bus = variables.get("disk_bus")
         if bus and bus not in DISK_BUSES:
@@ -1161,13 +1160,13 @@ class VmService:
                 )
             )
 
-        for guest in view.guests:
-            if guest.creation:
+        for shown in view.guests:
+            if shown.creation:
                 continue
-            for source in recorded.get(guest.name, []):
+            for source in recorded.get(shown.name, []):
                 held = self._held(source)
                 if held is not None and held not in in_use:
-                    guest.sources.append(source)
+                    shown.sources.append(source)
 
         declared = set(state.inventory.guests)
         view.undeclared = [

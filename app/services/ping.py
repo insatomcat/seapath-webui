@@ -149,7 +149,11 @@ class IcmpPinger:
         )
 
     def _echo(
-        self, sock: socket.socket, family: int, address: str, sequence: int
+        self,
+        sock: socket.socket,
+        family: socket.AddressFamily,
+        address: str,
+        sequence: int,
     ) -> PingAnswer | None:
         # Linux rewrites the identifier and the checksum on a datagram socket,
         # and delivers only the replies to this socket. The checksum is still
@@ -202,7 +206,7 @@ def _checksum(data: bytes) -> int:
     return ~total & 0xFFFF
 
 
-def _is_reply(data: bytes, family: int) -> bool:
+def _is_reply(data: bytes, family: socket.AddressFamily) -> bool:
     # Any echo reply, whatever its sequence: the kernel delivers to this socket
     # only the replies carrying its identifier, so a late answer to an earlier
     # echo is still the address answering.
