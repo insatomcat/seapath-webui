@@ -57,8 +57,13 @@ def test_every_link_leads_somewhere(document: Path) -> None:
         if re.match(r"[a-z]+:", link):
             continue
         name, _, anchor = link.partition("#")
-        target = document.parent / name if name else document
-        if not target.exists() or (anchor and anchor not in _anchors(target)):
+        target = (document.parent / name).resolve() if name else document
+        # A file beside this checkout is on one laptop and nowhere else.
+        if (
+            not target.is_relative_to(ROOT)
+            or not target.exists()
+            or (anchor and anchor not in _anchors(target))
+        ):
             broken.append(link)
     assert broken == []
 
