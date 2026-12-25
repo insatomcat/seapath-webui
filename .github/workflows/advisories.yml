@@ -1,0 +1,38 @@
+# Copyright (C) 2026, RTE (http://www.rte-france.com)
+# SPDX-License-Identifier: Apache-2.0
+
+# Whether a package the image installs has a published vulnerability. Apart from
+# the build, because an advisory appears on a day nobody pushed: it is looked
+# for every week, and one published this morning does not hold back the release
+# that fixes something else.
+
+name: advisories
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  push:
+    branches: [main]
+    paths: [requirements.txt, .github/workflows/advisories.yml]
+  pull_request:
+    paths: [requirements.txt, .github/workflows/advisories.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.11"
+
+      - run: pip install pip-audit==2.10.1
+
+      # The packages requirements.txt pins, and the ones they bring in as a
+      # build made today would resolve them.
+      - run: pip-audit -r requirements.txt --progress-spinner off

@@ -1,0 +1,14 @@
+{
+  "name": "seapath-webui-lint",
+  "private": true,
+  "description": "The lint of app/ui/static. Nothing here reaches the image.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "lint": "cd ../.. && eslint --config tools/eslint/eslint.config.mjs app/ui/static"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "eslint": "9.39.5",
+    "globals": "17.15.1"
+  }
+}

@@ -16,6 +16,19 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B"]
 
+# The types of `app/`, checked as written: a function with no annotation is left
+# alone. The packages named below publish no types.
+[tool.mypy]
+python_version = "3.11"
+files = ["app"]
+plugins = ["pydantic.mypy"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[[tool.mypy.overrides]]
+module = ["ansible_runner.*", "lxml.*", "pam", "jmespath"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # Every test builds its own application over its own temporary tree and git

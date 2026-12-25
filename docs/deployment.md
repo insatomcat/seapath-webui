@@ -10,21 +10,24 @@ SPDX-License-Identifier: CC-BY-4.0
 Multi stage `Dockerfile`, same shape as `insatomcat-exporter`. Published as
 `docker.io/insatomcat/seapath-webui`, built and pushed by `buildpush.sh` on a
 laptop and by `.github/workflows/image.yml` on every push to `main`. The
-workflow runs `ruff`, `black` and `pytest`, the suite under coverage with a
-floor on the statements and one on the branches. Beside them it builds the
+workflow runs `ruff`, `black`, `mypy`, the lint of the page scripts and
+`pytest`, the suite under coverage with a floor on the statements and one on
+the branches. Beside them it builds the
 image and smoke tests it the way `buildpush.sh` does, with its layers kept in
 the Actions cache so the collection is prepared again only when its branch
 moves. Once both have passed it builds again from that cache and pushes three
 tags: the commit's short sha, `latest`, and the version, that last one only
 when it is not published already. It needs two repository secrets, `DOCKERHUB_USERNAME` and
 `DOCKERHUB_TOKEN`, the second an access token from Docker Hub rather than an
-account password, scoped read, write and delete.
+account password, scoped read, write and delete. Another workflow,
+`advisories.yml`, looks every week for a published vulnerability in the
+packages the image installs.
 
 A pull request runs the tests alone. The publish job is where the Docker Hub
 credentials are used, and a workflow run triggered from a fork must never reach
 them.
 
-The last step of that workflow writes `README.md` to the Docker Hub page, so
+The last step of `image.yml` writes `README.md` to the Docker Hub page, so
 the page an operator lands on describes the image that was just published. The
 relative links are completed against this repository first, since Docker Hub
 resolves them against nothing, and the content is truncated at 25000 bytes,

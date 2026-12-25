@@ -52,6 +52,17 @@ jobs:
 
       - run: black --check app tests
 
+      - run: mypy
+
+      # The scripts of the pages. `npm ci` installs what the lock file names,
+      # by its hash, and runs none of the packages' own scripts. The runner
+      # brings Node, and nothing of this reaches the image.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: tools/eslint
+
+      - run: npm run lint
+        working-directory: tools/eslint
+
       # `--cov` with no argument takes its source from pyproject.toml, branches
       # included. The json report feeds the step below.
       - run: pytest --cov --cov-report=term-missing --cov-report=json

@@ -93,7 +93,7 @@ app/
   api/v1/            routers, one module per resource
   ui/                Jinja templates and static assets
 packaging/           the PAM service file the image ships
-tools/               release, which cuts a version
+tools/               release, which cuts a version, and the lint of the page scripts
 tests/               pytest, fakes, fixtures
 Dockerfile
 seapath-webui.container
@@ -134,7 +134,8 @@ place, and lets a test replay recorded output.
 - SPDX headers everywhere: `Apache-2.0` for code, `CC-BY-4.0` for docs.
 - Comments explain why, not what. No TODO owners, no reference to uncommitted
   work, no hint that an AI wrote the code.
-- `black` and `ruff` defaults, type hints on public functions.
+- `black` and `ruff` defaults, type hints on public functions, checked by
+  `mypy`.
 
 ## Tests
 
