@@ -192,3 +192,20 @@ def test_the_docs_page_is_the_one_exception_and_it_is_named(
 
     assert "https://cdn.jsdelivr.net" in docs["script-src"]
     assert "cdn.jsdelivr.net" not in api.get("script-src", "")
+
+
+def test_a_static_file_is_never_cut_into_thousands_of_ranges(
+    client: TestClient,
+) -> None:
+    """Served before the login, so its cost is what any caller can ask for.
+
+    Starlette below 0.49.1 answers this one with a multipart of every range,
+    after a sort and merge that grows with the square of their number.
+    """
+    ranges = ",".join(f"{start}-{start}" for start in range(0, 4000, 2))
+
+    response = client.get("/static/style.css", headers={"Range": f"bytes={ranges}"})
+
+    # The whole file, which is what a request for too many ranges is worth.
+    assert response.status_code == 200
+    assert "content-range" not in response.headers
