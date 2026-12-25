@@ -127,6 +127,12 @@ The heart of the API. See [inventory.md](inventory.md).
 | GET | `/inventory/export` | The repository as a tarball, for a site that wants a real control machine |
 | GET | `/inventory/vocabulary` | What the variables of a SEAPATH inventory are, one entry each: the shape, where it is written, the role that reads it, its default, an example from the reference inventories, whether a form of this service writes it, and what goes wrong when it is absent or wrong. Two halves: `reviewed` of them were read off a role or a reference inventory by a human and are curated the way `references.KNOWN` is, and behind them come the variables the collection installed on this node declares, carrying what its role READMEs and `defaults` files say and marked `reviewed: false`. So the answer follows the collection a site installed rather than a release of this service, and a node with no collection answers with the curated half alone. `scope` narrows it to `host`, `group` or `guest` |
 
+`If-Match` names the commit a write was read at, here and on every endpoint
+that takes it, and what is compared is the files the write replaces. The commit
+of the folder moves with every file saved in it, so a quadlet written since
+leaves an inventory open in an editor current, and a change to the inventory
+itself answers `409 stale_write`.
+
 `GET /inventory/proposed` is the seed of first boot, offered again at any
 time. The page puts it in the editor as an unsaved candidate, so a machine
 re-cabled after installation, and one whose discovery failed at first boot,
@@ -172,8 +178,8 @@ holds. The folder carries them, and a run mounts it where a checkout of
 |---|---|---|
 | GET | `/inventory/folder` | Both stores listed, with the size limit of the versioned one and the room left for artefacts |
 | GET | `/inventory/references` | Every path the inventory names, where it resolves, and where to upload a missing one |
-| GET | `/inventory/files/{path}` | One versioned file, byte for byte |
-| PUT | `/inventory/files/{path}` | Store one versioned file, body is the file, one commit |
+| GET | `/inventory/files/{path}` | One versioned file, byte for byte. `X-Inventory-Commit` is the commit it was read at, to send back as the `If-Match` of a save |
+| PUT | `/inventory/files/{path}` | Store one versioned file, body is the file, one commit. `If-Match` on the commit it was read at, `409 stale_write` when the file changed since |
 | DELETE | `/inventory/files/{path}` | Remove one versioned file, one commit, and no commit for a file that was in none |
 | GET | `/inventory/artefacts/{path}` | One artefact, byte for byte |
 | PUT | `/inventory/artefacts/{path}` | Store one artefact, body streamed to disk, no commit |

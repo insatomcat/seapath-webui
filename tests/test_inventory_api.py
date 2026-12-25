@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 
@@ -115,6 +116,62 @@ def test_a_write_from_a_stale_read_is_refused(signed_in: TestClient) -> None:
         "/api/v1/inventory/hosts/seapath-machine",
         json={"changes": {"ptp_interface": "eno2"}},
         headers={"If-Match": stale},
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "stale_write"
+
+
+def test_a_file_written_beside_the_inventory_leaves_an_open_one_current(
+    signed_in: TestClient,
+) -> None:
+    """The head moves with every file of the folder.
+
+    An operator who opens the inventory, writes the file it names and comes back
+    to save has changed nothing under their own feet, and neither has a
+    colleague who replaced a quadlet meanwhile.
+    """
+    opened = signed_in.get("/api/v1/inventory/raw")
+    read_at = opened.headers["X-Inventory-Commit"]
+    signed_in.put("/api/v1/inventory/files/files/syslog.conf", content=b"*.* @log\n")
+    assert signed_in.get("/api/v1/inventory").json()["commit"] != read_at
+
+    response = signed_in.put(
+        "/api/v1/inventory/raw",
+        json={"document": f"{opened.text}# noted\n"},
+        headers={"If-Match": read_at},
+    )
+
+    assert response.status_code == 200, response.text
+    assert signed_in.get("/api/v1/inventory/raw").text.endswith("# noted\n")
+
+
+def test_a_file_saved_over_a_change_nobody_saw_is_refused(
+    signed_in: TestClient,
+) -> None:
+    path = "/api/v1/inventory/files/files/syslog.conf"
+    signed_in.put(path, content=b"one\n")
+    read_at = signed_in.get(path).headers["X-Inventory-Commit"]
+    signed_in.put(path, content=b"two\n", headers={"If-Match": read_at})
+
+    refused = signed_in.put(path, content=b"three\n", headers={"If-Match": read_at})
+
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "stale_write"
+    assert signed_in.get(path).content == b"two\n"
+
+
+@pytest.mark.parametrize("named", ["HEAD", "main", "0" * 40, "--output=/tmp/x"])
+def test_only_the_commit_that_was_read_says_what_was_read(
+    signed_in: TestClient, named: str
+) -> None:
+    document = signed_in.get("/api/v1/inventory/raw").text
+    signed_in.put("/api/v1/inventory/files/files/syslog.conf", content=b"one\n")
+
+    response = signed_in.put(
+        "/api/v1/inventory/raw",
+        json={"document": f"{document}# noted\n"},
+        headers={"If-Match": named},
     )
 
     assert response.status_code == 409

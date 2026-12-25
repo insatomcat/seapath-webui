@@ -411,7 +411,7 @@ def replace_raw(
     )
     # Asked before the file is checked, which takes Ansible a second, and asked
     # again by the commit, where another save may have come first.
-    if if_match is not None and service.state().commit != if_match:
+    if if_match is not None and service.changed_since(if_match):
         raise stale
     try:
         commit, _ = service.replace_document(
@@ -658,21 +658,38 @@ def replicate(
 
 @router.get("/files/{path:path}")
 def read_file(request: Request, path: str, user: User = viewer) -> FileResponse:
+    """The file itself, and in `X-Inventory-Commit` the commit it was read at.
+
+    That commit is the `If-Match` of a save made from it. It is read before the
+    file, so a commit landing in between leaves it older than the text, and the
+    save is refused rather than accepted over a change nobody saw.
+    """
     service = _service(request)
+    commit = service.head()
     try:
         target = service.file_path(path)
     except UnsafePath as error:
         raise _unsafe(error) from error
     if not target.is_file():
         raise ApiError("unknown_file", f"{path} is not in the inventory folder.", 404)
-    return FileResponse(target, filename=target.name)
+    return FileResponse(
+        target,
+        filename=target.name,
+        headers={"X-Inventory-Commit": commit} if commit else None,
+    )
 
 
 @router.put("/files/{path:path}")
 async def write_file(
-    request: Request, path: str, user: User = admin
+    request: Request,
+    path: str,
+    if_match: str | None = Header(default=None, alias="If-Match"),
+    user: User = admin,
 ) -> FileResponseModel:
     """Store one of the files the inventory names, as a commit.
+
+    `If-Match` is the commit the file was read at, and refuses a save over a
+    version of it its author never saw.
 
     The body is the file itself. A form field would mean a multipart parser and
     a copy of the bytes for the sake of a name the URL already carries.
@@ -681,14 +698,24 @@ async def write_file(
     content = await _body_within(request, service.max_file_bytes)
     # In a thread: this waits for the writer before it, and the consoles and
     # the event streams are served by the loop this runs on.
-    return await asyncio.to_thread(_store_file, service, path, content, user)
+    return await asyncio.to_thread(_store_file, service, path, content, user, if_match)
 
 
 def _store_file(
-    service: InventoryService, path: str, content: bytes, user: User
+    service: InventoryService,
+    path: str,
+    content: bytes,
+    user: User,
+    if_match: str | None,
 ) -> FileResponseModel:
     try:
-        commit = service.save_file(path, content, user.username)
+        commit = service.save_file(path, content, user.username, if_match)
+    except StaleWrite as error:
+        raise ApiError(
+            "stale_write",
+            f"{path} changed since you opened it. Reload before saving.",
+            409,
+        ) from error
     except UnsafePath as error:
         raise _unsafe(error) from error
     except RefusedFile as error:

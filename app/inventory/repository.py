@@ -31,7 +31,7 @@ import tarfile
 import tempfile
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -371,6 +371,34 @@ class InventoryRepository:
     def read_at(self, commit: str) -> str:
         return self._git("show", f"{self._commit_hash(commit)}:{INVENTORY_FILENAME}")
 
+    def changed_since(self, read_at: str, paths: Iterable[str]) -> bool:
+        """Whether one of these files is not what it was at the commit read.
+
+        The files rather than the commit: the head moves with every file of the
+        folder, so comparing heads refuses the save of an inventory because a
+        quadlet beside it was written, by the same operator included. What
+        cannot be compared counts as changed.
+        """
+        current = self.head()
+        if current == read_at:
+            return False
+        try:
+            if current is None or self._commit_hash(read_at) != read_at:
+                return True
+            return bool(
+                self._git(
+                    "--literal-pathspecs",
+                    "diff",
+                    "--name-only",
+                    read_at,
+                    current,
+                    "--",
+                    *paths,
+                )
+            )
+        except RepositoryError:
+            return True
+
     def history(self, limit: int = 50) -> list[Commit]:
         try:
             output = self._git(
@@ -463,12 +491,18 @@ class InventoryRepository:
         content: bytes,
         message: str,
         author: str,
+        expected_head: str | None = None,
     ) -> Commit | None:
-        """Write one file and commit it. Returns None when nothing changed."""
+        """Write one file and commit it. Returns None when nothing changed.
+
+        `expected_head` is the commit this file was read at, as in `commit`.
+        """
         target = self.file_path(path)
         with self.writing():
             self.initialise()
-            return self._commit_files({target: content}, message, author)
+            changes: dict[Path, bytes | None] = {target: content}
+            self._refuse_unseen(expected_head, changes)
+            return self._commit_files(changes, message, author)
 
     def delete_file(self, path: str, message: str, author: str) -> Commit | None:
         """Delete one file and commit it. Returns None when git never held it."""
@@ -492,8 +526,9 @@ class InventoryRepository:
         """Write the inventory and commit it. Returns None when nothing changed.
 
         `expected_head` is the `If-Match` of the API: a caller that read the
-        inventory at one commit and writes back at another is told rather than
-        allowed to overwrite a change it never saw.
+        inventory at one commit and writes back over a later version of it, or
+        of a file this commit writes, is told rather than allowed to overwrite
+        a change it never saw.
 
         `files` and `removed` are companion files written or deleted in the same
         commit, for a change the inventory and its files make together: a
@@ -502,18 +537,22 @@ class InventoryRepository:
         """
         with self.writing():
             self.initialise()
-            current = self.head()
-            if expected_head is not None and current != expected_head:
-                raise StaleWrite(
-                    f"The inventory changed since you read it. It is now at "
-                    f"{current or 'no commit'}, you sent {expected_head}."
-                )
             changes: dict[Path, bytes | None] = {
                 self.file_path(path): held for path, held in (files or {}).items()
             }
             changes.update({self.file_path(path): None for path in (removed or [])})
             changes[self.inventory_file] = content.encode()
+            self._refuse_unseen(expected_head, changes)
             return self._commit_files(changes, message, author)
+
+    def _refuse_unseen(self, read_at: str | None, changes: Iterable[Path]) -> None:
+        """Refuse a write over a version of these files its author never saw."""
+        paths = [target.relative_to(self._path).as_posix() for target in changes]
+        if read_at is not None and self.changed_since(read_at, paths):
+            raise StaleWrite(
+                f"What this writes changed since you read it. The inventory is "
+                f"now at {self.head() or 'no commit'}, you sent {read_at}."
+            )
 
     def _commit_files(
         self, changes: dict[Path, bytes | None], message: str, author: str

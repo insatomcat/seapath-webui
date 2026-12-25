@@ -459,7 +459,20 @@ class InventoryService:
         return self._repository.file_path(path)
 
     @one_write("_repository")
-    def save_file(self, path: str, content: bytes, author: str) -> Commit | None:
+    def changed_since(self, read_at: str) -> bool:
+        """Whether the inventory file is not what it was at the commit read."""
+        return self._repository.changed_since(read_at, [INVENTORY_FILENAME])
+
+    def head(self) -> str | None:
+        return self._repository.head()
+
+    def save_file(
+        self,
+        path: str,
+        content: bytes,
+        author: str,
+        expected_head: str | None = None,
+    ) -> Commit | None:
         """Commit one companion file. Returns None when it did not change."""
         self._refuse_the_inventory(path)
         if len(content) > self._max_file_bytes:
@@ -476,6 +489,7 @@ class InventoryService:
             content=content,
             message=f"files: {verb} {path}",
             author=author,
+            expected_head=expected_head,
         )
 
     def remove_file(self, path: str, author: str) -> Commit | None:

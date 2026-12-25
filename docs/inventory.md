@@ -130,14 +130,15 @@ has. Open, edit, save, add, delete. Every one of them is a commit, and the
 history under it is the audit trail.
 
 - **The inventory** is edited as itself and saved with `PUT /inventory/raw`,
-  carrying `If-Match` on the commit the editor read it at.
+  carrying `If-Match` on the commit the editor read it at. The save is refused
+  when the file changed since that commit, whatever else the folder received.
   `POST /inventory/raw/check` says what is wrong without committing anything.
 - **The files it names** are edited the same way, through
-  `PUT /inventory/files/{path}`, one commit each. A file too large for git is
-  stored as an artefact instead, and a file the inventory names and the folder
-  lacks is listed among the ones that exist, in the colour of a warning, so
-  that writing it is a click rather than a discovery three minutes into a
-  convergence.
+  `PUT /inventory/files/{path}`, one commit each, with the same `If-Match`. A
+  file too large for git is stored as an artefact instead, and a file the
+  inventory names and the folder lacks is listed among the ones that exist, in
+  the colour of a warning, so that writing it is a click rather than a
+  discovery three minutes into a convergence.
 - **A whole inventory a site brings** arrives through the same control as any
   other file: one named `inventory.yaml` goes to `POST /inventory/import`,
   which replaces the desired state and leaves the version it replaced one
