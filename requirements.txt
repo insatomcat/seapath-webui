@@ -9,7 +9,9 @@ fastapi==0.141.1
 # are.
 starlette==1.10.0
 uvicorn[standard]==0.34.0
-jinja2==3.1.5
+# Renders the templates of a supplier's delivery in its sandbox, which 3.1.5
+# lets a template out of.
+jinja2==3.1.6
 python-multipart==0.0.20
 pydantic==2.10.5
 pydantic-settings==2.7.1

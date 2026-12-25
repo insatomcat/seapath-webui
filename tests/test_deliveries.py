@@ -1624,6 +1624,26 @@ def test_a_container_called_by_its_proposed_name_is_refused_under_another(
     ]
 
 
+def test_a_template_that_leaves_the_sandbox_is_a_finding(tmp_path: Path) -> None:
+    """Rendered here before anybody accepted the delivery, and as root."""
+
+    def escaping(root: Path) -> None:
+        (root / "quadlets/vied-app.container.j2").write_text(
+            APP + 'Label=x={{ ("{0.__class__}" | attr("format"))(container) }}\n'
+        )
+
+    archive = _build(tmp_path, change=escaping)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(tmp_path / "out", filter="data")
+
+    findings = delivery.render(
+        delivery.read(tmp_path / "out/vied-1"),
+        {**SITE, "clock": 7, "images": [{"name": "vied/app:1"}]},
+    )
+
+    assert [f for f in findings if "vied-app.container.j2" in f and "unsafe" in f]
+
+
 def test_a_name_extending_the_proposed_one_still_finds_it_written(
     tmp_path: Path,
 ) -> None:
