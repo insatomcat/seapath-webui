@@ -461,7 +461,7 @@
       go.disabled = true;
       go.setAttribute("aria-busy", "true");
       try {
-        await act();
+        await Chrome.answering(["confirm-cancel"], act);
         element("confirm").hidden = true;
       } catch (failure) {
         const error = element("confirm-error");

@@ -109,6 +109,14 @@ const Chrome = (function () {
     return me.role === "admin";
   }
 
+  // Whether this session may stop a run, which `POST /runs/{id}/cancel` leaves
+  // to an operator.
+  function canCancel() {
+    return (
+      signedIn !== null && (signedIn.role === "operator" || isAdmin(signedIn))
+    );
+  }
+
   document.getElementById("logout").addEventListener("click", async () => {
     try {
       await API.post("/auth/logout");
@@ -124,5 +132,23 @@ const Chrome = (function () {
     }
   });
 
-  return { saw, isAdmin, current: () => signedIn };
+  // An act that has left cannot be recalled. The window that sent it stays
+  // until it is answered, so the controls that shut it wait with it: shut
+  // early, it reads as an act given up, and the answer lands on whatever the
+  // operator opened next.
+  async function answering(ids, act) {
+    const controls = ids.map((id) => document.getElementById(id));
+    controls.forEach((control) => {
+      control.disabled = true;
+    });
+    try {
+      return await act();
+    } finally {
+      controls.forEach((control) => {
+        control.disabled = false;
+      });
+    }
+  }
+
+  return { saw, isAdmin, canCancel, answering, current: () => signedIn };
 })();

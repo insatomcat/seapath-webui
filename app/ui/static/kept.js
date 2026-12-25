@@ -19,8 +19,9 @@
 // asked, and the reading that follows redraws it. Three rules keep that honest,
 // and they are the whole of the design:
 //
-//   - A panel showing a kept answer says so, with its age, until the reading
-//     lands. What is on screen is then never presented as current.
+//   - A panel showing a kept answer says so, with its age, until a reading
+//     lands, and goes on saying so when the reading fails. What is on screen is
+//     then never presented as current.
 //   - Nothing can be acted on from a kept answer. The controls of the panel are
 //     held until the reading lands, because a resource may have moved and an
 //     operator must not migrate a guest off a node that has already failed over.
@@ -124,12 +125,42 @@ const Kept = (function () {
       if (!line) {
         return;
       }
+      painted.set(id, Date.now() - milliseconds);
       line.textContent =
         "What this browser last read, " +
         age(milliseconds) +
         ". Reading again.";
       line.hidden = false;
     });
+  }
+
+  // The panels showing a kept answer, by the line that says so, with when it was
+  // read.
+  const painted = new Map();
+
+  // The reading failed. A panel still showing what was kept says when that was
+  // read, for as long as it stays on screen: the banner says what failed, and
+  // the rows under it look like any others. A line without a kept answer behind
+  // it, or whose reading landed and hid it, has nothing to say.
+  //
+  // The controls come back all the same, those of `targets` or of the whole
+  // page: a panel nobody can act on is worse than an old one.
+  function unread(ids, targets) {
+    ids.forEach((id) => {
+      const line = document.getElementById(id);
+      if (!line) {
+        return;
+      }
+      if (line.hidden || !painted.has(id)) {
+        line.hidden = true;
+        return;
+      }
+      line.textContent =
+        "What this browser last read, " +
+        new Date(painted.get(id)).toLocaleString() +
+        ". Reading it again failed.";
+    });
+    release(targets);
   }
 
   // The controls of a panel showing a kept answer, held until the reading lands.
@@ -165,7 +196,7 @@ const Kept = (function () {
           return;
         }
         control.disabled = true;
-        holding.push(control);
+        holding.push({ control, target });
       });
     });
   }
@@ -173,12 +204,16 @@ const Kept = (function () {
   // The reading landed. A control the render replaced is gone from the document
   // and re-enabling it changes nothing, which is why this is safe to call
   // whatever each panel rebuilt.
-  function release() {
-    holding.forEach((control) => {
-      control.disabled = false;
+  //
+  // A page read in several answers names the panels the one that landed drew,
+  // as it named them to `hold`: the others are still showing what was kept.
+  function release(targets) {
+    const over = (item) => !targets || targets.includes(item.target);
+    holding.filter(over).forEach((item) => {
+      item.control.disabled = false;
     });
-    holding = [];
+    holding = holding.filter((item) => !over(item));
   }
 
-  return { paint, held, keep, forget, rereading, hold, release, age };
+  return { paint, held, keep, forget, rereading, hold, release, unread, age };
 })();

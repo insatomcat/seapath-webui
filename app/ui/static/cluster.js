@@ -713,7 +713,9 @@
       go.disabled = true;
       go.setAttribute("aria-busy", "true");
       try {
-        await act(choose ? picker.value : undefined);
+        await Chrome.answering(["confirm-cancel"], () =>
+          act(choose ? picker.value : undefined)
+        );
         element("confirm").hidden = true;
       } catch (failure) {
         const error = element("confirm-error");
@@ -996,6 +998,15 @@
   // name holds both.
   const CLUSTER = "cluster";
   const STORAGE = "storage";
+  // The lines and the cards each answer draws. The two land on their own, and
+  // one of them landing gives back its own controls and no others.
+  const DRAWN = {
+    [CLUSTER]: {
+      lines: ["members-loading", "resources-loading"],
+      cards: ["card-members", "card-resources"],
+    },
+    [STORAGE]: { lines: ["storage-loading"], cards: ["card-storage"] },
+  };
 
   function drawCluster(cluster) {
     renderMembers(cluster);
@@ -1007,7 +1018,7 @@
       API.get(API.reading("/cluster", fresh)));
     drawCluster(cluster);
     Kept.keep(CLUSTER, cluster);
-    Kept.release();
+    Kept.release(DRAWN[CLUSTER].cards);
   }
 
   async function loadStorage(fresh, pending) {
@@ -1015,7 +1026,7 @@
       API.get(API.reading("/storage", fresh)));
     renderStorage(storage);
     Kept.keep(STORAGE, storage);
-    Kept.release();
+    Kept.release(DRAWN[STORAGE].cards);
   }
 
   // Reading one panel again, without the navigation that refetches both. The
@@ -1062,16 +1073,15 @@
     // moved, and an operator must not migrate a guest off a node that has
     // already failed over. See D46.
     const ages = [
-      [Kept.paint(CLUSTER, drawCluster), ["members-loading", "resources-loading"],
-        ["card-members", "card-resources"]],
-      [Kept.paint(STORAGE, renderStorage), ["storage-loading"], ["card-storage"]],
+      [CLUSTER, Kept.paint(CLUSTER, drawCluster)],
+      [STORAGE, Kept.paint(STORAGE, renderStorage)],
     ];
-    ages.forEach(([age, lines, panels]) => {
+    ages.forEach(([name, age]) => {
       if (age === null) {
         return;
       }
-      Kept.rereading(lines, age);
-      Kept.hold(panels);
+      Kept.rereading(DRAWN[name].lines, age);
+      Kept.hold(DRAWN[name].cards);
     });
     // Both readings are fetched before either panel is looked at, so switching
     // views is a show and a hide. They are independent requests because they
@@ -1081,29 +1091,24 @@
       loadCluster(false, pending.cluster),
       loadStorage(false, pending.storage),
     ]);
-    const failures = results
-      .filter((item) => item.status === "rejected")
-      .map((item) => item.reason.message);
+    // A reading that did not arrive leaves whatever is on screen, with the date
+    // it was read, and gives the controls back: an operator looking at a
+    // cluster this node cannot reach still has to be able to act on it from the
+    // row they are reading, and the confirmation says what it will disturb.
+    const failures = [];
+    [CLUSTER, STORAGE].forEach((name, at) => {
+      if (results[at].status === "rejected") {
+        failures.push(results[at].reason.message);
+        Kept.unread(DRAWN[name].lines, DRAWN[name].cards);
+      }
+    });
     if (failures.length) {
       showBanner(failures.join(" "));
-      ["members-loading", "resources-loading", "storage-loading"].forEach(
-        (id) => {
-          element(id).hidden = true;
-        }
-      );
-      // A reading that did not arrive leaves whatever is on screen, which is the
-      // honest thing to show, and gives the controls back: an operator looking at
-      // a cluster this node cannot reach still has to be able to act on it from
-      // the row they are reading, and the confirmation says what it will disturb.
-      Kept.release();
     }
   }
 
   start().catch((failure) => {
     showBanner(failure.message);
-    ["members-loading", "resources-loading", "storage-loading"].forEach((id) => {
-      element(id).hidden = true;
-    });
-    Kept.release();
+    Kept.unread(Object.values(DRAWN).flatMap((drawn) => drawn.lines));
   });
 })();

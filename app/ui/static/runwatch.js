@@ -70,9 +70,14 @@ const RunWatch = (function () {
         state.source = null;
         finish(runId);
       },
-      onLost: () => {
+      onLost: () => say(RunStream.LOST),
+      onBack: () => {
+        element("run-watch-message").hidden = true;
+        describe(runId);
+      },
+      onGone: (failure) => {
         state.source = null;
-        finish(runId);
+        say(failure.message);
       },
     });
     describe(runId);
@@ -117,9 +122,8 @@ const RunWatch = (function () {
     const finished = ["success", "failed", "cancelled", "interrupted"].includes(
       record.state
     );
-    const me = Chrome.current();
     const cancel = element("run-watch-cancel");
-    cancel.hidden = finished || !(me && Chrome.isAdmin(me));
+    cancel.hidden = finished || !Chrome.canCancel();
     cancel.textContent =
       record.state === "queued" ? "Take out of the queue" : "Cancel the run";
     cancel.onclick = async () => {
@@ -154,10 +158,19 @@ const RunWatch = (function () {
     if (!watching) {
       return;
     }
+    // Its own, taken now: the operator may open another run while these answers
+    // come back, and what that one asked for waits for its own end.
+    const done = state.done;
     await describe(runId);
     await Reread.readAgain();
-    if (state.done) {
-      await state.done();
+    if (done) {
+      try {
+        await done();
+      } catch (failure) {
+        if (state.runId === runId) {
+          say(failure.message);
+        }
+      }
     }
     if (await followedUp(runId)) {
       await Reread.readAgain();

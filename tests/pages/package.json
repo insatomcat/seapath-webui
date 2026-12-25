@@ -1,0 +1,10 @@
+{
+  "name": "seapath-webui-pages",
+  "private": true,
+  "description": "What tests/pages runs the scripts of the pages in. Nothing here reaches the image.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "devDependencies": {
+    "jsdom": "29.1.1"
+  }
+}

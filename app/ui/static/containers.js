@@ -288,7 +288,13 @@
   // networks and its containers, and a workload carries the settings its RBD
   // image holds. A file this node cannot show says why in its own tab, so the
   // one a site has not uploaded yet does not hide the others.
+  // The last opening of the window: an answer to an earlier one, about another
+  // workload, has nowhere to be drawn.
+  let reading = null;
+
   async function openQuadlet(container) {
+    const opening = {};
+    reading = opening;
     const tabs = clear(element("quadlet-files"));
     element("quadlet-title").textContent = container.name;
     element("quadlet-note").textContent = "";
@@ -302,6 +308,9 @@
       const answer = await API.get(
         "/containers/" + encodeURIComponent(container.name) + "/files"
       );
+      if (reading !== opening) {
+        return;
+      }
       const files = answer.files || [];
       const buttons = files.map((file) => {
         const button = document.createElement("button");
@@ -322,11 +331,13 @@
         buttons[0].click();
       }
     } catch (failure) {
+      if (reading !== opening) {
+        return;
+      }
       element("quadlet-error").textContent = failure.message;
       element("quadlet-error").hidden = false;
-    } finally {
-      element("quadlet-loading").hidden = true;
     }
+    element("quadlet-loading").hidden = true;
   }
 
   function showQuadlet(container, file) {
@@ -689,10 +700,12 @@
       go.disabled = true;
       go.setAttribute("aria-busy", "true");
       try {
-        await act(
-          choose ? picker.value : undefined,
-          option ? checked.checked : false,
-          entry ? typed.value : undefined
+        await Chrome.answering(["confirm-cancel"], () =>
+          act(
+            choose ? picker.value : undefined,
+            option ? checked.checked : false,
+            entry ? typed.value : undefined
+          )
         );
         element("confirm").hidden = true;
       } catch (failure) {
@@ -1053,16 +1066,26 @@
     return placement;
   }
 
+  // The archive this window last sent to be checked, so that an answer to one
+  // sent before the window was shut is told apart.
+  let checking = null;
+
+  // What an operator does not install is not kept: it holds container images,
+  // on the disk of this node.
+  function letGo(delivery) {
+    API.del("/containers/deliveries/" + delivery.id).catch(() => {});
+  }
+
   function showDelivery(open) {
     element("delivery").hidden = !open;
-    if (!open) {
-      if (staged && !staged.installed) {
-        API.del("/containers/deliveries/" + staged.id).catch(() => {});
-      }
-      staged = null;
-      return;
+    checking = null;
+    if (staged && !staged.installed) {
+      letGo(staged);
     }
     staged = null;
+    if (!open) {
+      return;
+    }
     described = new Map();
     wanted = "";
     clearTimeout(typing);
@@ -1072,8 +1095,14 @@
     element("delivery-findings").hidden = true;
     element("delivery-error").hidden = true;
     element("delivery-next").hidden = true;
+    showChecked();
     element("delivery-check").hidden = false;
     element("delivery-go").hidden = true;
+  }
+
+  function showChecked() {
+    element("delivery-check").disabled = false;
+    element("delivery-loading").hidden = true;
   }
 
   async function checkDelivery() {
@@ -1086,18 +1115,31 @@
       return;
     }
     const check = element("delivery-check");
+    const sent = {};
+    checking = sent;
     check.disabled = true;
     element("delivery-loading").hidden = false;
+    let checked;
     try {
-      staged = await API.upload("/containers/deliveries", file, {}, "POST");
+      checked = await API.upload("/containers/deliveries", file, {}, "POST");
     } catch (failure) {
+      if (checking !== sent) {
+        return;
+      }
+      showChecked();
       error.textContent = failure.message;
       error.hidden = false;
       return;
-    } finally {
-      check.disabled = false;
-      element("delivery-loading").hidden = true;
     }
+    if (checking !== sent) {
+      letGo(checked);
+      return;
+    }
+    showChecked();
+    if (staged) {
+      letGo(staged);
+    }
+    staged = checked;
     // A delivery that cannot be read has no name to choose: its findings are
     // the whole answer. One that can is refused under a name only, and
     // another may do.
@@ -1458,9 +1500,10 @@
     const go = element("delivery-go");
     go.disabled = true;
     try {
-      const installed = await API.post(
-        "/containers/deliveries/" + staged.id + "/install",
-        {
+      // Shutting the window lets the delivery go, which is not to happen under
+      // the installation reading it.
+      const installed = await Chrome.answering(["delivery-cancel"], () =>
+        API.post("/containers/deliveries/" + staged.id + "/install", {
           name: staged.name,
           values: formValues(holder),
           placement: formPlacement(),
@@ -1468,7 +1511,7 @@
           apply: mode === "apply",
           update: mode === "update",
           recreate: mode === "reset",
-        }
+        })
       );
       staged.installed = true;
       go.hidden = true;
@@ -1500,18 +1543,38 @@
 
   let editing = null;
 
+  function canSave(yes) {
+    ["values-go", "values-apply"].forEach((id) => {
+      element(id).disabled = !yes;
+    });
+  }
+
+  // Emptied before anything is asked, with nothing to save until the values are
+  // here. Two copies of one application have the same fields, so the form of
+  // the workload opened before would pass every check of the one it was saved
+  // to.
   async function openValues(container) {
-    editing = container.name;
-    element("values-title").textContent = "Site values of " + container.name;
+    const name = container.name;
+    editing = name;
+    element("values-title").textContent = "Site values of " + name;
+    clear(element("values-form"));
+    canSave(false);
     element("values-error").hidden = true;
     element("values-next").hidden = true;
     element("values").hidden = false;
     try {
       const answer = await API.get(
-        "/containers/" + encodeURIComponent(container.name) + "/values"
+        "/containers/" + encodeURIComponent(name) + "/values"
       );
+      if (editing !== name) {
+        return;
+      }
       valueForm(element("values-form"), answer.values || []);
+      canSave(true);
     } catch (failure) {
+      if (editing !== name) {
+        return;
+      }
       element("values-error").textContent = failure.message;
       element("values-error").hidden = false;
     }
@@ -1521,12 +1584,13 @@
     const holder = element("values-form");
     const error = element("values-error");
     error.hidden = true;
-    const buttons = [element("values-go"), element("values-apply")];
-    buttons.forEach((button) => (button.disabled = true));
+    canSave(false);
     try {
-      const saved = await API.put(
-        "/containers/" + encodeURIComponent(editing) + "/values",
-        { values: formValues(holder), apply }
+      const saved = await Chrome.answering(["values-cancel"], () =>
+        API.put("/containers/" + encodeURIComponent(editing) + "/values", {
+          values: formValues(holder),
+          apply,
+        })
       );
       if (saved.run_id) {
         element("values").hidden = true;
@@ -1547,7 +1611,7 @@
     } catch (failure) {
       showRefusal(holder, error, failure);
     } finally {
-      buttons.forEach((button) => (button.disabled = false));
+      canSave(true);
     }
   }
 
@@ -1573,7 +1637,11 @@
     };
   }
 
+  // Drawn again by every reading, the one after a declaration included, while
+  // the form is open for the next container: the machine chosen stays chosen
+  // for as long as it is offered.
   function fillScopes(payload) {
+    const chosen = element("add-scope").value;
     const select = clear(element("add-scope"));
     (payload.scopes || []).forEach((item) => {
       const label =
@@ -1591,6 +1659,9 @@
         option.text = label + " - unavailable";
       }
       select.append(option);
+      if (option.value === chosen && !option.disabled) {
+        option.selected = true;
+      }
     });
     const cluster = mode === "cluster";
     element("add-pacemaker-row").hidden = !cluster;
@@ -1769,8 +1840,7 @@
   }
 
   start().catch((failure) => {
-    Kept.release();
     showBanner(failure.message);
-    element("loading").hidden = true;
+    Kept.unread(["loading"]);
   });
 })();

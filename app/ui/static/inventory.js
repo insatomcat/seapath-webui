@@ -1433,17 +1433,10 @@
     };
     const replicas = loadReplicas(pending.replicas);
     const answers = { folder: [] };
+    const { history } = API.gathered({ history: pending.history }, answers);
     await draw({
-      folder: pending.folder.map((request, at) =>
-        request.then((payload) => {
-          answers.folder[at] = payload;
-          return payload;
-        })
-      ),
-      history: pending.history.then((payload) => {
-        answers.history = payload;
-        return payload;
-      }),
+      folder: Object.values(API.gathered(pending.folder, answers.folder)),
+      history,
     });
     element("reading").hidden = true;
     // The folder and the history, which is what the tree, the references and the
@@ -1538,5 +1531,8 @@
     }
   }
 
-  start();
+  start().catch((failure) => {
+    showBanner([failure.message]);
+    Kept.unread(["reading"]);
+  });
 })();

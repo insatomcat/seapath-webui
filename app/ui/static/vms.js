@@ -971,7 +971,9 @@
       go.disabled = true;
       go.setAttribute("aria-busy", "true");
       try {
-        await act(choose ? picker.value : undefined);
+        await Chrome.answering(["confirm-cancel"], () =>
+          act(choose ? picker.value : undefined)
+        );
         element("confirm").hidden = true;
       } catch (failure) {
         const error = element("confirm-error");
@@ -1116,6 +1118,8 @@
   function guestEditor(id, { title, load, save }) {
     let guest = null;
     let original = "";
+    // What this editor was opened on, handed to the write.
+    let read = null;
 
     function show(part) {
       element(id + "-edit").hidden = part !== "edit";
@@ -1128,7 +1132,11 @@
       error.hidden = !message;
     }
 
+    // The window may be on another guest by the time a reading lands, or shut
+    // and opened again on this one: only the last opening is drawn.
     async function open(row) {
+      const opening = {};
+      read = opening;
       guest = row.name;
       element(id + "-title").textContent = title(guest);
       element(id + "-lead").hidden = true;
@@ -1140,6 +1148,10 @@
       element(id + "-loading").hidden = false;
       try {
         const loaded = await load(row);
+        if (read !== opening) {
+          return;
+        }
+        read = loaded;
         original = loaded.text;
         element(id + "-text").value = loaded.text;
         if (loaded.lead) {
@@ -1149,10 +1161,12 @@
         element(id + "-save").disabled = false;
         element(id + "-text").focus();
       } catch (failure) {
+        if (read !== opening) {
+          return;
+        }
         fail(failure.message);
-      } finally {
-        element(id + "-loading").hidden = true;
       }
+      element(id + "-loading").hidden = true;
     }
 
     element(id + "-save").addEventListener("click", () => {
@@ -1176,7 +1190,9 @@
       buttons.forEach((button) => (button.disabled = true));
       fail("");
       try {
-        const answer = await save(guest, element(id + "-text").value, restart);
+        const answer = await Chrome.answering([id + "-cancel"], () =>
+          save(guest, element(id + "-text").value, restart, read)
+        );
         if (!answer.run_id) {
           fail("The machine already holds exactly this, so nothing was run.");
           show("edit");
@@ -1217,35 +1233,57 @@
 
   const PROFILE = guestEditor("profile", {
     title: (name) => "Pinning profile of " + name,
-    load: async (row) => ({ text: row.seapath_alloc || "" }),
-    save: (name, profile, restart) => {
-      const commit = lastView && lastView.inventory_commit;
-      return API.put(
+    // With the commit the row was read at. The table under this window may be
+    // read again while the profile is edited, and the later commit would let
+    // the write replace a change nobody here has seen.
+    load: async (row) => ({
+      text: row.seapath_alloc || "",
+      commit: lastView && lastView.inventory_commit,
+    }),
+    save: (name, profile, restart, read) =>
+      API.put(
         "/vms/" + encodeURIComponent(name) + "/seapath-alloc",
         { profile, restart },
-        commit ? { "If-Match": commit } : undefined
-      );
-    },
+        read.commit ? { "If-Match": read.commit } : undefined
+      ),
   });
 
+  // Emptied before anything is asked. The rows carry controls that write to the
+  // guest the title names, so the ones of the guest opened before go away with
+  // its name, and stay away when the reading fails.
   async function openMetadata(name) {
     openGuest = name;
     element("meta-title").textContent = "Metadata of " + name;
-    element("meta-error").hidden = true;
+    element("meta-lead").textContent = "";
+    clear(element("meta-rows"));
+    ["meta-table", "meta-empty", "meta-pending", "meta-error"].forEach((id) => {
+      element(id).hidden = true;
+    });
     element("meta").hidden = false;
     await loadMetadata();
   }
 
+  // An answer is drawn in the window of the guest it is about. One still in
+  // flight when its window was shut, or opened on another guest, has nowhere to
+  // be drawn.
   async function loadMetadata() {
+    const name = openGuest;
     element("meta-loading").hidden = false;
     try {
-      render(
-        await API.get("/vms/" + encodeURIComponent(openGuest) + "/metadata")
+      const view = await API.get(
+        "/vms/" + encodeURIComponent(name) + "/metadata"
       );
+      if (openGuest === name) {
+        render(view);
+      }
     } catch (failure) {
-      showMetaError(failure.message);
+      if (openGuest === name) {
+        showMetaError(failure.message);
+      }
     } finally {
-      element("meta-loading").hidden = true;
+      if (openGuest === name) {
+        element("meta-loading").hidden = true;
+      }
     }
   }
 
@@ -1380,6 +1418,8 @@
     element(key ? "edit-value" : "edit-key").focus();
   }
 
+  // The window that asked for it stays over this one until it is answered, so
+  // the guest is the same on the way back.
   async function write(key, value) {
     element("meta-loading").hidden = false;
     try {
@@ -1389,7 +1429,6 @@
           value,
         })
       );
-      return true;
     } catch (failure) {
       showMetaError(failure.message);
       throw failure;
@@ -1426,7 +1465,9 @@
     go.disabled = true;
     go.setAttribute("aria-busy", "true");
     try {
-      await write(key, element("edit-value").value);
+      await Chrome.answering(["edit-cancel"], () =>
+        write(key, element("edit-value").value)
+      );
       element("edit").hidden = true;
     } catch (failure) {
       error.textContent = failure.message;
@@ -1736,23 +1777,31 @@
 
   // The machines a guest may be placed on and the guests it may be kept
   // beside, both filled from the reading the page already has.
+  //
+  // A reading may land while the form is open, so what was chosen in it stays
+  // chosen for as long as it is still offered.
   function fillChoices(view) {
     // The deployments this inventory has machines for. Offered only where
     // there are two, because a file with one has already answered.
-    const where = clear(element("add-deployment"));
-    (view.deployments || []).forEach((name) => {
-      where.append(new Option(name, name));
-    });
+    offer("add-deployment", view.deployments || []);
     element("add-where").hidden = (view.deployments || []).length < 2;
+    offer("add-host", view.machines || []);
+    offer("add-colocated", (view.guests || []).map((guest) => guest.name));
+    gateDeployment();
+  }
 
-    const hosts = clear(element("add-host"));
-    (view.machines || []).forEach((name) => {
-      hosts.append(new Option(name, name));
-    });
-    const beside = clear(element("add-colocated"));
-    (view.guests || []).forEach((guest) => {
-      beside.append(new Option(guest.name, guest.name));
-    });
+  function offer(id, names) {
+    const select = element(id);
+    const chosen = new Set(
+      [...select.selectedOptions].map((option) => option.value)
+    );
+    clear(select);
+    names.forEach((name) => select.append(new Option(name, name)));
+    [...select.options]
+      .filter((option) => chosen.has(option.value))
+      .forEach((option) => {
+        option.selected = true;
+      });
   }
 
   element("add-deployment").addEventListener("change", gateDeployment);
@@ -2268,7 +2317,6 @@
 
   start().catch((failure) => {
     showBanner(failure.message);
-    element("loading").hidden = true;
-    Kept.release();
+    Kept.unread(["loading"]);
   });
 })();

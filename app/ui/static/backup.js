@@ -606,18 +606,31 @@
     await readVolume(staged && staged.host);
   }
 
+  // The machine is chosen in this window and each choice is a reading over SSH,
+  // so only the last one asked for is drawn: the disk that is about to be
+  // partitioned is on the machine the operator chose.
+  let volumeReading = null;
+
   async function readVolume(host) {
+    const asked = {};
+    volumeReading = asked;
     element("volume-loading").hidden = false;
     element("volume-form").hidden = true;
     element("volume-go").disabled = true;
     try {
       const path = "/storage/local" + (host ? "?host=" + encodeURIComponent(host) : "");
-      renderVolume(await API.get(path));
+      const reading = await API.get(path);
+      if (volumeReading !== asked) {
+        return;
+      }
+      renderVolume(reading);
     } catch (failure) {
+      if (volumeReading !== asked) {
+        return;
+      }
       renderVolume({ note: failure.message, disks: [], hosts: [] });
-    } finally {
-      element("volume-loading").hidden = true;
     }
+    element("volume-loading").hidden = true;
   }
 
   function renderVolume(reading) {
@@ -854,9 +867,11 @@
     go.disabled = true;
     go.setAttribute("aria-busy", "true");
     try {
-      const started = await API.post(
-        "/storage/local/" + encodeURIComponent(disks.host) + "/volumes",
-        entry
+      const started = await Chrome.answering(["volume-cancel"], () =>
+        API.post(
+          "/storage/local/" + encodeURIComponent(disks.host) + "/volumes",
+          entry
+        )
       );
       element("volume").hidden = true;
       RunWatch.open(started.run_id, () => refresh(true));
@@ -1057,6 +1072,7 @@
     element("trust-loading").hidden = false;
     try {
       const keys = await API.post("/backup/connection/scan");
+      clear(list);
       const host = connection.server.split("@").pop();
       element("trust-compare").textContent =
         host + " answered with the keys below. Compare each fingerprint with " +
@@ -1098,13 +1114,13 @@
     go.setAttribute("aria-busy", "true");
     error.hidden = true;
     try {
-      await API.put(
-        "/backup/connection/key",
-        { host_keys: lines },
-        view.commit ? { "If-Match": view.commit } : undefined
-      );
-      const started = await API.post("/runs", {
-        playbook: "seapath_setup_backup_restore",
+      const started = await Chrome.answering(["trust-cancel"], async () => {
+        await API.put(
+          "/backup/connection/key",
+          { host_keys: lines },
+          view.commit ? { "If-Match": view.commit } : undefined
+        );
+        return API.post("/runs", { playbook: "seapath_setup_backup_restore" });
       });
       element("trust").hidden = true;
       RunWatch.open(started.run_id, () => refresh(true));
@@ -1163,9 +1179,9 @@
     go.setAttribute("aria-busy", "true");
     error.hidden = true;
     try {
-      const answer = await API.post("/backup/connection/install", {
-        password: password.value,
-      });
+      const answer = await Chrome.answering(["install-cancel"], () =>
+        API.post("/backup/connection/install", { password: password.value })
+      );
       password.value = "";
       element("install").hidden = true;
       renderConnection(answer);
@@ -1279,7 +1295,7 @@
       go.disabled = true;
       go.setAttribute("aria-busy", "true");
       try {
-        await act();
+        await Chrome.answering(["confirm-cancel"], act);
         element("confirm").hidden = true;
       } catch (failure) {
         const error = element("confirm-error");
@@ -1431,17 +1447,21 @@
     error.hidden = true;
     try {
       const date = element("restore-date").value;
-      const started = item.container
-        ? await API.post("/backup/restore/container", {
-            name: item.name,
-            full_date: backup.date,
-            date,
-          })
-        : await API.post("/backup/restore", {
-            guest: item.name,
-            full_date: backup.date,
-            date,
-          });
+      const started = await Chrome.answering(
+        ["catalogue-close", "restore-back"],
+        () =>
+          item.container
+            ? API.post("/backup/restore/container", {
+                name: item.name,
+                full_date: backup.date,
+                date,
+              })
+            : API.post("/backup/restore", {
+                guest: item.name,
+                full_date: backup.date,
+                date,
+              })
+      );
       element("catalogue").hidden = true;
       showList();
       RunWatch.open(started.run_id);
@@ -1482,7 +1502,12 @@
 
   // Where they go
 
+  // The commit the form was filled from. The page may be read again under it,
+  // and the later commit would let the save replace a change nobody here saw.
+  let filledAt = null;
+
   function showSettings(open, overrides) {
+    filledAt = view && view.commit;
     element("settings").hidden = !open;
     element("settings-error").hidden = true;
     if (!open) {
@@ -1566,10 +1591,12 @@
       (view.settings || []).forEach((setting) => {
         payload[setting.key] = element("set-" + setting.key).value.trim();
       });
-      await API.put(
-        "/backup/settings",
-        payload,
-        view.commit ? { "If-Match": view.commit } : undefined
+      await Chrome.answering(["settings-cancel"], () =>
+        API.put(
+          "/backup/settings",
+          payload,
+          filledAt ? { "If-Match": filledAt } : undefined
+        )
       );
       // The commit is the answer, and the page redrawn from it says what it
       // holds: the form has nothing left to show.
@@ -1715,8 +1742,7 @@
   }
 
   start().catch((failure) => {
-    Kept.release();
     showBanner(failure.message);
-    element("loading").hidden = true;
+    Kept.unread(["loading"]);
   });
 })();

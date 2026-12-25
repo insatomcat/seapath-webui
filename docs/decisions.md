@@ -3319,17 +3319,20 @@ Three rules, and they are the design rather than a caveat on it.
 
 **A panel showing a kept answer says so, with its age**, in the line the spinner
 was in: "What this browser last read, 20 seconds ago. Reading again." The reading
-hides it. Nothing on screen is presented as current when it is not.
+hides it. A reading that fails leaves it, with the time the answer was read, for
+as long as the panel is on screen. Nothing on screen is presented as current when
+it is not.
 
 **Nothing can be acted on from a kept answer.** The controls of the panel are
-held until the reading lands. Every act of this service names a machine and most
-of them restart something under a running VM, and the row an operator aimed at
-may have moved since: migrating a guest off a node that has already failed over
-is exactly the accident this would otherwise introduce. The reread control is
-left alive, because asking for the reading is the one thing an operator may do to
-a panel in that state. A reading that fails gives the controls back, because a
-panel nobody can act on is worse than an old one, and the banner says what
-failed.
+held until the reading lands, the panel's own: on a page read in two answers,
+the first one to land gives nothing back to the other. Every act of this service
+names a machine and most of them restart something under a running VM, and the
+row an operator aimed at may have moved since: migrating a guest off a node that
+has already failed over is exactly the accident this would otherwise introduce.
+The reread control is left alive, because asking for the reading is the one
+thing an operator may do to a panel in that state. A reading that fails gives
+the controls back, because a panel nobody can act on is worse than an old one,
+and the banner says what failed.
 
 **It is this browser's memory of what it drew, and never a cache in front of the
 service.** Every reading still reaches the API, `fresh=1` still reaches the

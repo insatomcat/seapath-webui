@@ -948,6 +948,9 @@
 
   function confirmStrategy(node, current, select) {
     const chosen = select.value;
+    // The commit the value on screen was read at: the pool may be read again
+    // while this window is open.
+    const commit = state.poolCommit;
     const modal = element("strategy-confirm");
     const go = element("strategy-confirm-go");
     const error = element("strategy-confirm-error");
@@ -993,10 +996,12 @@
     go.onclick = async () => {
       go.disabled = true;
       try {
-        const answer = await API.put(
-          "/realtime/pool/" + encodeURIComponent(node.host) + "/strategy",
-          { strategy: chosen },
-          state.poolCommit ? { "If-Match": state.poolCommit } : undefined
+        const answer = await Chrome.answering(["strategy-cancel"], () =>
+          API.put(
+            "/realtime/pool/" + encodeURIComponent(node.host) + "/strategy",
+            { strategy: chosen },
+            commit ? { "If-Match": commit } : undefined
+          )
         );
         modal.hidden = true;
         if (answer.run_id) {
@@ -2010,14 +2015,16 @@
     go.onclick = async () => {
       go.disabled = true;
       try {
-        const started = await API.post("/runs", {
-          playbook: spec.playbook,
-          check: false,
-          variables,
-          // Only where the entry is aimed at one host. Everything else runs
-          // against the playbook's own scope, minus the guests.
-          ...(scope ? { scope } : {}),
-        });
+        const started = await Chrome.answering(["measure-cancel"], () =>
+          API.post("/runs", {
+            playbook: spec.playbook,
+            check: false,
+            variables,
+            // Only where the entry is aimed at one host. Everything else runs
+            // against the playbook's own scope, minus the guests.
+            ...(scope ? { scope } : {}),
+          })
+        );
         // Shut here rather than by a navigation to the Runs page: the
         // measurement is followed in a window over this one, and the panels
         // under it are read again when it ends.
@@ -2114,15 +2121,6 @@
 
   document.querySelectorAll("#views .view").forEach((tab) => {
     tab.addEventListener("click", () => showView(tab.dataset.view));
-  });
-
-  document.addEventListener("keydown", (event) => {
-    // A confirmation names the machines a run is about to load at real time
-    // priority. Escape is the way out of it that does not involve aiming at a
-    // button.
-    if (event.key === "Escape" && !element("measure-confirm").hidden) {
-      element("measure-confirm").hidden = true;
-    }
   });
 
   element("measure-cancel").addEventListener("click", () => {
@@ -2227,7 +2225,7 @@
   });
 
   start().catch((failure) => {
-    Kept.release();
+    Kept.unread(["map-loading"]);
     showBanner([failure.message]);
     // Every spinner, so a page that failed halfway does not sit there looking
     // like a page still loading.

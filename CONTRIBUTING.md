@@ -48,8 +48,9 @@ fake. To browse the UI without a SEAPATH machine, set
 2. **Green suite.** `pytest`, `ruff check app tests`, `black --check app
    tests` and `mypy` all pass, and so does the lint of the page scripts:
    `npm ci --ignore-scripts && npm run lint` in `tools/eslint`, which needs
-   Node on the laptop and nowhere else. CI runs them all on every pull
-   request.
+   Node on the laptop and nowhere else. `npm ci --ignore-scripts` in
+   `tests/pages` gives `pytest` the DOM it runs those scripts in, and without
+   it their tests are skipped. CI runs them all on every pull request.
 3. **Coverage.** The suite holds above 90% of statements and above 80% of
    branches, and CI fails below either floor. A change that lowers coverage
    needs the tests that keep it up.

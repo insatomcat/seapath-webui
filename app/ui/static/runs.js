@@ -10,8 +10,10 @@
   const state = {
     me: null,
     current: null,
+    // The last opening of a run, so that the answer to an earlier one is told
+    // apart, the same run opened twice included.
+    opening: null,
     source: null,
-    seen: 0,
     // The list as it was last drawn, so opening a run marks its row rather than
     // asking the node for the whole history again.
     runs: [],
@@ -23,6 +25,12 @@
 
   function element(id) {
     return document.getElementById(id);
+  }
+
+  function showBanner(message) {
+    const banner = element("banner");
+    banner.textContent = message;
+    banner.hidden = !message;
   }
 
   function fillList(target, pairs) {
@@ -104,7 +112,9 @@
         : "";
 
       item.append(badge, title, when);
-      item.addEventListener("click", () => show(record.id));
+      item.addEventListener("click", () => {
+        show(record.id).catch((failure) => showBanner(failure.message));
+      });
       list.append(item);
     });
   }
@@ -290,7 +300,7 @@
       Chrome.isAdmin(state.me) &&
       record.state !== "success"
     );
-    element("cancel").hidden = finished || !Chrome.isAdmin(state.me);
+    element("cancel").hidden = finished || !Chrome.canCancel();
     element("cancel").textContent =
       record.state === "queued" ? "Take out of the queue" : "Cancel";
     element("download-log").href = "api/v1/runs/" + record.id + "/log";
@@ -304,20 +314,38 @@
       state.source.close();
       state.source = null;
     }
+    const opening = {};
+    state.opening = opening;
     state.current = runId;
-    state.seen = 0;
+    showBanner("");
+    element("run-lost").hidden = true;
     element("stream").replaceChildren();
     // Folded again for the run being opened. Left as the previous one was, a
     // clean run inherited the unfolded table of the failure read before it.
     element("hosts-card").open = false;
 
-    const record = renderRecord(await (pending || API.get("/runs/" + runId)));
+    const path = "/runs/" + encodeURIComponent(runId);
+    let record;
+    try {
+      record = await (pending || API.get(path));
+    } catch (failure) {
+      if (state.opening !== opening) {
+        return;
+      }
+      // What is on screen is the run opened before this one.
+      element("run-detail").hidden = true;
+      throw failure;
+    }
+    if (state.opening !== opening) {
+      return;
+    }
+    renderRecord(record);
     markCurrent();
 
     element("relaunch").onclick = () => confirmRelaunch(record);
     element("cancel").onclick = async () => {
       try {
-        await API.post("/runs/" + runId + "/cancel");
+        await API.post(path + "/cancel");
       } catch (failure) {
         RunStream.append(element("stream"), {
           kind: "task",
@@ -331,7 +359,6 @@
     // The same lines the window over an action draws, from the same stream.
     state.source = RunStream.follow(runId, {
       onEvent: (payload) => {
-        state.seen += 1;
         RunStream.append(element("stream"), payload);
       },
       onEnd: async (final) => {
@@ -343,13 +370,29 @@
         // Only for a run that was still going: a finished run replays its events
         // and ends the moment it is opened, and reading both again then is what
         // made opening this page three readings of the whole history.
-        if (!wasFinished) {
-          renderRecord(await API.get("/runs/" + runId));
+        if (wasFinished) {
+          return;
+        }
+        try {
+          const ended = await API.get(path);
+          if (state.opening === opening) {
+            renderRecord(ended);
+          }
           await loadList();
+        } catch (failure) {
+          showBanner(failure.message);
         }
       },
       onLost: () => {
+        element("run-lost").textContent = RunStream.LOST;
+        element("run-lost").hidden = false;
+      },
+      onBack: () => {
+        element("run-lost").hidden = true;
+      },
+      onGone: (failure) => {
         state.source = null;
+        element("run-lost").textContent = failure.message;
       },
     });
   }
@@ -398,13 +441,15 @@
       go.disabled = true;
       go.setAttribute("aria-busy", "true");
       try {
-        const started = await API.post("/runs", {
-          playbook: record.playbook_id,
-          check: record.check,
-          variables,
-          scope,
-          queue: true,
-        });
+        const started = await Chrome.answering(["confirm-cancel"], () =>
+          API.post("/runs", {
+            playbook: record.playbook_id,
+            check: record.check,
+            variables,
+            scope,
+            queue: true,
+          })
+        );
         modal.hidden = true;
         RunGoing.saw(started.run_id);
         await show(started.run_id);
@@ -462,7 +507,9 @@
     // one it is the newest run, which is the first row of the list this browser
     // kept, and a guess that turns out wrong costs one reading nobody waits on.
     const guess = requested || (kept !== null && state.runs.length ? state.runs[0].id : null);
-    const opening = guess ? API.started("/runs/" + guess) : null;
+    const opening = guess
+      ? API.started("/runs/" + encodeURIComponent(guess))
+      : null;
     if (kept !== null) {
       Kept.rereading(["run-list-reading"], kept);
     }
@@ -475,5 +522,8 @@
     }
   }
 
-  start();
+  start().catch((failure) => {
+    showBanner(failure.message);
+    Kept.unread(["run-list-reading"]);
+  });
 })();

@@ -291,17 +291,7 @@
     };
     try {
       const answers = {};
-      await draw(
-        Object.fromEntries(
-          Object.entries(pending).map(([name, request]) => [
-            name,
-            request.then((payload) => {
-              answers[name] = payload;
-              return payload;
-            }),
-          ])
-        )
-      );
+      await draw(API.gathered(pending, answers));
       document.getElementById("reading").hidden = true;
       Kept.keep(KEPT, answers);
       // After the readings, with the role the document arrived carrying: what
@@ -312,7 +302,7 @@
         window.location.assign("login");
         return;
       }
-      document.getElementById("reading").hidden = true;
+      Kept.unread(["reading"]);
       warnings.add(failure.message);
       collectWarnings({});
     }

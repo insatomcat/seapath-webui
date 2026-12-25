@@ -179,9 +179,26 @@ const API = (function () {
     return pending;
   }
 
+  // The answers of several of those by name, put into `into` as each arrives,
+  // for a page that keeps what it drew. What is waited for is then this and no
+  // longer the reading, so its rejection is taken the same way.
+  function gathered(pending, into) {
+    return Object.fromEntries(
+      Object.entries(pending).map(([name, request]) => {
+        const answer = request.then((payload) => {
+          into[name] = payload;
+          return payload;
+        });
+        answer.catch(() => {});
+        return [name, answer];
+      })
+    );
+  }
+
   return {
     get: (path) => request("GET", path),
     started,
+    gathered,
     reading,
     post: (path, body, extra) => request("POST", path, body, extra),
     put: (path, body, extra) => request("PUT", path, body, extra),

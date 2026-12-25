@@ -499,15 +499,24 @@
     }
   }
 
+  // Trust taken back, or not: a key still accepted after a click on `forget`
+  // is one an operator would believe gone.
   async function forgetHostKey(row) {
-    await API.del("/trust/host-keys/" + encodeURIComponent(row.address));
-    state.hostKeys.forEach((other) => {
-      if (other.address === row.address) {
-        other.accepted = false;
-      }
-    });
-    renderHostKeys();
-    await loadPlaybooks();
+    const error = element("host-keys-error");
+    error.hidden = true;
+    try {
+      await API.del("/trust/host-keys/" + encodeURIComponent(row.address));
+      state.hostKeys.forEach((other) => {
+        if (other.address === row.address) {
+          other.accepted = false;
+        }
+      });
+      renderHostKeys();
+      await loadPlaybooks();
+    } catch (failure) {
+      error.textContent = failure.message;
+      error.hidden = false;
+    }
   }
 
   // Neither window ever opens itself. A node that cannot reach its peers says
@@ -551,9 +560,16 @@
   });
 
   element("site-key-remove").addEventListener("click", async () => {
-    await API.del("/trust/site-key");
-    await loadSiteKey();
-    await loadPlaybooks();
+    const error = element("site-key-error");
+    error.hidden = true;
+    try {
+      await API.del("/trust/site-key");
+      await loadSiteKey();
+      await loadPlaybooks();
+    } catch (failure) {
+      error.textContent = failure.message;
+      error.hidden = false;
+    }
   });
 
   element("collection-file").addEventListener("change", (event) => {
@@ -938,6 +954,12 @@
     }
   }
 
+  function catalogueUnread() {
+    ["main-loading", "other-loading"].forEach((id) => {
+      element(id).textContent = "The catalogue could not be read.";
+    });
+  }
+
   async function loadPlaybooks(pending) {
     showPlaybooksLoading(true);
     try {
@@ -946,8 +968,7 @@
       // The banner carries the message. What matters here is that the cards
       // do not fall back to looking empty, which is what a node with no
       // collection looks like, so the line says which of the two happened.
-      element("main-loading").textContent = "The catalogue could not be read.";
-      element("other-loading").textContent = "The catalogue could not be read.";
+      catalogueUnread();
       throw failure;
     }
     showPlaybooksLoading(false);
@@ -1465,15 +1486,17 @@
             variables[name] = true;
           });
         }
-        const started = await API.post("/runs", {
-          playbook: entry.id,
-          check,
-          variables,
-          scope: selection,
-          // Waits when a run is going, which the button said before it was
-          // pressed.
-          queue: true,
-        });
+        const started = await Chrome.answering(["confirm-cancel"], () =>
+          API.post("/runs", {
+            playbook: entry.id,
+            check,
+            variables,
+            scope: selection,
+            // Waits when a run is going, which the button said before it was
+            // pressed.
+            queue: true,
+          })
+        );
         // Shut here rather than by a navigation to the Runs page: the run is
         // followed in a window over this one, and this one has been answered.
         modal.hidden = true;
@@ -1568,17 +1591,7 @@
       playbooks: API.started("/playbooks"),
     };
     const answers = {};
-    await draw(
-      Object.fromEntries(
-        Object.entries(pending).map(([name, request]) => [
-          name,
-          request.then((payload) => {
-            answers[name] = payload;
-            return payload;
-          }),
-        ])
-      )
-    );
+    await draw(API.gathered(pending, answers));
     Kept.keep(KEPT, answers);
     Kept.release();
   }
@@ -1620,7 +1633,12 @@
       await paintKept();
       await refresh();
     } catch (failure) {
-      Kept.release();
+      if (element("main-playbook").hidden) {
+        catalogueUnread();
+        Kept.release();
+      } else {
+        Kept.unread(["main-loading", "other-loading"]);
+      }
       // Every card on this page is built from an API answer, so one call that
       // fails leaves empty boxes and no explanation, which reads as a service
       // with nothing to run. Say what failed, above them.

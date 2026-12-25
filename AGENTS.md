@@ -157,6 +157,11 @@ place, and lets a test replay recorded output.
   since that list is the whole of what reaches a machine, and the refusals
   around the two staging directories, since `backup_full.sh` empties one of
   them with `rm -rf` and checks nothing itself.
+- Page scripts: `tests/pages`, run by Node in jsdom against the documents this
+  service renders, through `tests/test_page_scripts.py`. `npm ci` in
+  `tests/pages` once, or they are skipped. The node answers when the test says
+  so, because what breaks there is order: an answer that comes back for the
+  guest opened before, a reading that fails, a connection that drops.
 
 While iterating on a change, run the test files that cover it
 (`pytest tests/test_vms.py`). Run the whole suite once, when the change is

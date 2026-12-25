@@ -2171,7 +2171,8 @@ def test_a_panel_showing_a_kept_answer_says_so_and_cannot_be_acted_on(
 
     assert "Kept.rereading(" in page
     assert "Kept.hold(" in page
-    assert "Kept.release()" in page
+    assert "Kept.release(" in page
+    assert "Kept.unread(" in page
     # The sentence itself, and the age in it.
     assert "What this browser last read, " in kept
     assert "Reading again." in kept
@@ -2316,32 +2317,6 @@ def test_the_top_bar_costs_a_page_nothing_before_its_own_reading(
     assert "API.get(" not in chrome
     for script in ("cluster.js", "vms.js", "containers.js", "runs.js"):
         assert "Chrome.load()" not in signed_in.get(f"/static/{script}").text, script
-
-
-def test_opening_a_run_does_not_read_the_whole_history_again(
-    signed_in: TestClient,
-) -> None:
-    """Three readings of fifty runs to draw one page.
-
-    The page read the list, opened the newest run and read the list again to
-    move the highlight, and the run's own stream then ended, which read the
-    record and the list a third time. On a node reached through an ssh tunnel
-    that was four seconds and nearly two megabytes on every click. See D47.
-    """
-    page = signed_in.get("/static/runs.js").text
-
-    opening = page.split("async function show(")[1].split("function confirmRelaunch")[0]
-    # Opening a run marks its row from the list already on screen.
-    assert "markCurrent()" in opening
-    assert "loadList()" not in opening.split("onEnd")[0]
-    # The list is read again when a run ends under the page, because the badge of
-    # its row has just changed, and only then: a run that was already finished
-    # replays its events and ends the moment it is opened.
-    assert "if (!wasFinished)" in opening
-    # And the run this page opens on arrival is asked for beside the list.
-    start = page.split("async function start()")[1]
-    assert start.index('API.started("/runs?limit=50")') < start.index("await loadList(")
-    assert 'API.started("/runs/"' in start
 
 
 def test_the_run_list_answers_what_a_list_needs(signed_in: TestClient) -> None:

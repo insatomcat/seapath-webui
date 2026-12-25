@@ -102,32 +102,87 @@ const RunStream = (function () {
 
   // The run's events, from the beginning, and the end of it.
   //
-  // Resumable by index: a browser reconnecting after a reboot asks for what it
-  // has not seen rather than replaying a whole convergence.
+  // Resumable by index: a browser reconnecting after a reboot, or a tunnel that
+  // went down for a moment, asks for what it has not seen rather than replaying
+  // a whole convergence. The browser's own reconnection would ask from the
+  // beginning again, so a connection that drops is closed and opened anew.
   //
   // `onEnd` is the run's final state, which arrives as an event of its own.
-  // `onLost` is the same connection ending without one, which is the machine
-  // running it going away: the record is the source of truth either way, so
-  // what a view does about it is its own business.
+  // `onLost` is the connection ending without one, said once, and `onBack` the
+  // one that replaced it. `onGone` is the node answering that there is nothing
+  // to follow, a run removed or a session that ended: nothing is asked after it.
+  const AGAIN_MS = 3000;
+
   function follow(runId, handlers) {
-    const source = new EventSource(
-      "api/v1/runs/" + encodeURIComponent(runId) + "/events?offset=0"
-    );
-    source.onmessage = (message) => {
-      handlers.onEvent(JSON.parse(message.data));
-    };
-    source.addEventListener("state", (message) => {
+    const run = encodeURIComponent(runId);
+    let source = null;
+    let timer = null;
+    let seen = 0;
+    let lost = false;
+    let closed = false;
+
+    function close() {
+      closed = true;
+      clearTimeout(timer);
       source.close();
-      handlers.onEnd(JSON.parse(message.data));
-    });
-    source.onerror = () => {
-      source.close();
-      if (handlers.onLost) {
-        handlers.onLost();
+    }
+
+    function connect() {
+      source = new EventSource("api/v1/runs/" + run + "/events?offset=" + seen);
+      source.onopen = () => {
+        if (lost) {
+          lost = false;
+          handlers.onBack();
+        }
+      };
+      source.onmessage = (message) => {
+        seen += 1;
+        handlers.onEvent(JSON.parse(message.data));
+      };
+      source.addEventListener("state", (message) => {
+        close();
+        handlers.onEnd(JSON.parse(message.data));
+      });
+      source.onerror = () => {
+        source.close();
+        if (!lost) {
+          lost = true;
+          handlers.onLost();
+        }
+        timer = setTimeout(again, AGAIN_MS);
+      };
+    }
+
+    // The record first: a stream that is refused says nothing about why, and
+    // this answer does.
+    async function again() {
+      try {
+        await API.get("/runs/" + run);
+      } catch (failure) {
+        if (closed) {
+          return;
+        }
+        if (failure.status >= 400 && failure.status < 500) {
+          close();
+          handlers.onGone(failure);
+          return;
+        }
+        timer = setTimeout(again, AGAIN_MS);
+        return;
       }
-    };
-    return source;
+      if (!closed) {
+        connect();
+      }
+    }
+
+    connect();
+    return { close };
   }
 
-  return { append, follow, recapLine, seconds, stateClass };
+  // What a view says while the connection is down. The run goes on without it.
+  const LOST =
+    "The connection to this node was lost. The run goes on without this page, " +
+    "which follows it again as soon as the node answers.";
+
+  return { append, follow, recapLine, seconds, stateClass, LOST };
 })();

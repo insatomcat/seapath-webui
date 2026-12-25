@@ -63,6 +63,11 @@ jobs:
       - run: npm run lint
         working-directory: tools/eslint
 
+      # The DOM the tests of those scripts run in. pytest runs them with the
+      # rest, and fails here where a laptop without it skips them.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: tests/pages
+
       # `--cov` with no argument takes its source from pyproject.toml, branches
       # included. The json report feeds the step below.
       - run: pytest --cov --cov-report=term-missing --cov-report=json

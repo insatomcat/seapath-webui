@@ -7,6 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 {% block body %}
 <main class="page split">
+  <p class="banner" id="banner" hidden></p>
   <section class="card runs-list">
     <h2>History</h2>
     {# Where the list says it is showing what this browser last read, and how old
@@ -18,6 +19,7 @@ SPDX-License-Identifier: Apache-2.0
   <section class="card run-detail" id="run-detail" hidden>
     <h2 id="run-title"></h2>
     <p class="banner" id="run-message" hidden></p>
+    <p class="warning" id="run-lost" hidden></p>
     <dl id="run-summary"></dl>
 
     <div class="progress">
